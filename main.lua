@@ -1,5 +1,9 @@
 if _G.SECRET_HUB_LOADED then
-    return
+    pcall(function()
+        if _G.SECRET_HUB_GUI then
+            _G.SECRET_HUB_GUI:Destroy()
+        end
+    end)
 end
 _G.SECRET_HUB_LOADED = true
 
@@ -10,37 +14,7 @@ local CoreGui = game:GetService("CoreGui")
 
 local player = Players.LocalPlayer
 
-local okRayfield, Rayfield = pcall(function()
-    return loadstring(game:HttpGet("https://sirius.menu/rayfield", true))()
-end)
-
-if not okRayfield or not Rayfield then
-    warn("[SECRET HUB] Failed to load Rayfield UI")
-    _G.SECRET_HUB_LOADED = false
-    return
-end
-
-local Window = Rayfield:CreateWindow({
-    Name = "SECRET HUB",
-    LoadingTitle = "Secret Hub",
-    LoadingSubtitle = "Combat & Visual Panel",
-    ConfigurationSaving = {
-        Enabled = false
-    }
-})
-
-local Main = Window:CreateTab("Main", 4483362458)
-local Combat = Window:CreateTab("Combat", 4483362458)
-local Visual = Window:CreateTab("Visual", 4483362458)
-local Movement = Window:CreateTab("Movement", 4483362458)
-local Settings = Window:CreateTab("Settings", 4483362458)
-
-local flying = false
-local noclip = false
-local flySpeed = 50
-local wasFlying = false
-local wasNoclip = false
-
+-- สถานะฟีเจอร์
 local aimLock = false
 local wallCheck = true
 local teamCheck = true
@@ -58,8 +32,15 @@ local espCharacter = false
 local espName = false
 local espTeamCheck = true
 
+local flying = false
+local noclip = false
+local flySpeed = 50
+local wasFlying = false
+local wasNoclip = false
+
 local currentLockedPlayer = nil
 
+-- Drawing FOV Circle (ถ้า Executor รองรับ)
 local fovCircle
 local drawingOk = false
 if type(Drawing) == "table" and type(Drawing.new) == "function" then
@@ -302,197 +283,374 @@ local function fireOnce()
     isFiring = false
 end
 
--- แท็บ Main
-pcall(function()
-    Main:CreateSection("Status")
-    Main:CreateLabel("Drawing FOV Support: " .. tostring(drawingOk))
-    Main:CreateButton({
-        Name = "Test Notification",
-        Callback = function()
-            pcall(function()
-                Rayfield:Notify({
-                    Title = "SECRET HUB",
-                    Content = "UI & Loops Running Normally",
-                    Duration = 3
-                })
-            end)
-        end
-    })
+-- สร้าง ScreenGui หลัก
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "SecretHubNativeUI"
+screenGui.ResetOnSpawn = false
+screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+
+local parentOk = pcall(function()
+    screenGui.Parent = CoreGui
+end)
+if not parentOk or not screenGui.Parent then
+    screenGui.Parent = player:WaitForChild("PlayerGui")
+end
+_G.SECRET_HUB_GUI = screenGui
+
+-- ปุ่มเปิด/ปิดหน้าต่างลอย
+local openBtn = Instance.new("TextButton")
+openBtn.Name = "OpenToggleButton"
+openBtn.Size = UDim2.new(0, 110, 0, 34)
+openBtn.Position = UDim2.new(0, 14, 0, 120)
+openBtn.BackgroundColor3 = Color3.fromRGB(28, 30, 38)
+openBtn.TextColor3 = Color3.fromRGB(0, 255, 170)
+openBtn.Font = Enum.Font.GothamBold
+openBtn.TextSize = 13
+openBtn.Text = "SECRET HUB"
+openBtn.BorderSizePixel = 0
+openBtn.Parent = screenGui
+
+local openCorner = Instance.new("UICorner")
+openCorner.CornerRadius = UDim.new(0, 8)
+openCorner.Parent = openBtn
+
+-- กรอบหน้าต่างหลัก
+local mainFrame = Instance.new("Frame")
+mainFrame.Name = "MainFrame"
+mainFrame.Size = UDim2.new(0, 460, 0, 310)
+mainFrame.Position = UDim2.new(0.5, -230, 0.5, -155)
+mainFrame.BackgroundColor3 = Color3.fromRGB(20, 22, 28)
+mainFrame.BorderSizePixel = 0
+mainFrame.Active = true
+mainFrame.Draggable = true
+mainFrame.Parent = screenGui
+
+local mainCorner = Instance.new("UICorner")
+mainCorner.CornerRadius = UDim.new(0, 10)
+mainCorner.Parent = mainFrame
+
+-- แถบหัวข้อ
+local topBar = Instance.new("Frame")
+topBar.Size = UDim2.new(1, 0, 0, 38)
+topBar.BackgroundColor3 = Color3.fromRGB(28, 31, 40)
+topBar.BorderSizePixel = 0
+topBar.Parent = mainFrame
+
+local topCorner = Instance.new("UICorner")
+topCorner.CornerRadius = UDim.new(0, 10)
+topCorner.Parent = topBar
+
+local titleLabel = Instance.new("TextLabel")
+titleLabel.Size = UDim2.new(1, -80, 1, 0)
+titleLabel.Position = UDim2.new(0, 14, 0, 0)
+titleLabel.BackgroundTransparency = 1
+titleLabel.TextXAlignment = Enum.TextXAlignment.Left
+titleLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+titleLabel.Font = Enum.Font.GothamBold
+titleLabel.TextSize = 15
+titleLabel.Text = "SECRET HUB"
+titleLabel.Parent = topBar
+
+local closeBtn = Instance.new("TextButton")
+closeBtn.Size = UDim2.new(0, 32, 0, 26)
+closeBtn.Position = UDim2.new(1, -40, 0.5, -13)
+closeBtn.BackgroundColor3 = Color3.fromRGB(180, 50, 60)
+closeBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+closeBtn.Font = Enum.Font.GothamBold
+closeBtn.TextSize = 13
+closeBtn.Text = "X"
+closeBtn.BorderSizePixel = 0
+closeBtn.Parent = topBar
+
+local closeCorner = Instance.new("UICorner")
+closeCorner.CornerRadius = UDim.new(0, 6)
+closeCorner.Parent = closeBtn
+
+closeBtn.MouseButton1Click:Connect(function()
+    mainFrame.Visible = false
 end)
 
--- แท็บ Combat
-pcall(function()
-    Combat:CreateSection("Aim & Auto Fire")
-    Combat:CreateToggle({
-        Name = "Aimlock (Head Lock)",
-        CurrentValue = false,
-        Callback = function(Value)
-            aimLock = Value
-            if not Value then
-                currentLockedPlayer = nil
-            end
-        end
-    })
-
-    Combat:CreateToggle({
-        Name = "Wall Check",
-        CurrentValue = true,
-        Callback = function(Value)
-            wallCheck = Value
-        end
-    })
-
-    Combat:CreateToggle({
-        Name = "Auto Fire (When Aimed at Head)",
-        CurrentValue = false,
-        Callback = function(Value)
-            autoFireInFOV = Value
-        end
-    })
-
-    Combat:CreateSlider({
-        Name = "Auto Fire Speed (Shots/Sec)",
-        Range = {1, 25},
-        Increment = 1,
-        CurrentValue = 12,
-        Callback = function(Value)
-            fireRate = Value
-        end
-    })
-
-    Combat:CreateToggle({
-        Name = "Team Check",
-        CurrentValue = true,
-        Callback = function(Value)
-            teamCheck = Value
-        end
-    })
-
-    Combat:CreateSlider({
-        Name = "Lock Smoothness (0 = Instant)",
-        Range = {0, 80},
-        Increment = 5,
-        CurrentValue = 15,
-        Callback = function(Value)
-            smoothness = Value / 100
-        end
-    })
+openBtn.MouseButton1Click:Connect(function()
+    mainFrame.Visible = not mainFrame.Visible
 end)
 
--- แท็บ Visual
-pcall(function()
-    Visual:CreateSection("FOV & ESP")
-    Visual:CreateSlider({
-        Name = "FOV Size",
-        Range = {50, 500},
-        Increment = 10,
-        CurrentValue = 150,
-        Callback = function(Value)
-            fovSize = Value
-            if drawingOk and fovCircle then
-                pcall(function()
-                    fovCircle.Radius = fovSize
-                end)
-            end
-        end
-    })
-
-    Visual:CreateToggle({
-        Name = "Show FOV",
-        CurrentValue = true,
-        Callback = function(Value)
-            showFov = Value
-            if drawingOk and fovCircle then
-                pcall(function()
-                    fovCircle.Visible = showFov
-                end)
-            end
-        end
-    })
-
-    Visual:CreateToggle({
-        Name = "ESP Character (Highlight)",
-        CurrentValue = false,
-        Callback = function(Value)
-            espCharacter = Value
-        end
-    })
-
-    Visual:CreateToggle({
-        Name = "ESP Name",
-        CurrentValue = false,
-        Callback = function(Value)
-            espName = Value
-        end
-    })
-
-    Visual:CreateToggle({
-        Name = "ESP Team Check",
-        CurrentValue = true,
-        Callback = function(Value)
-            espTeamCheck = Value
-        end
-    })
+UIS.InputBegan:Connect(function(input, processed)
+    if not processed and input.KeyCode == Enum.KeyCode.RightShift then
+        mainFrame.Visible = not mainFrame.Visible
+    end
 end)
 
--- แท็บ Movement
-pcall(function()
-    Movement:CreateSection("Movement")
-    Movement:CreateToggle({
-        Name = "Fly",
-        CurrentValue = false,
-        Callback = function(Value)
-            flying = Value
-            if not flying and wasFlying then
-                local character = player.Character
-                local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-                local root = character and character:FindFirstChild("HumanoidRootPart")
-                if humanoid then
-                    humanoid.PlatformStand = false
-                end
-                if root then
-                    root.AssemblyLinearVelocity = Vector3.zero
-                end
-            end
-            wasFlying = flying
-        end
-    })
+-- แถบแท็บซ้าย
+local tabList = Instance.new("Frame")
+tabList.Size = UDim2.new(0, 115, 1, -46)
+tabList.Position = UDim2.new(0, 8, 0, 42)
+tabList.BackgroundColor3 = Color3.fromRGB(25, 28, 36)
+tabList.BorderSizePixel = 0
+tabList.Parent = mainFrame
 
-    Movement:CreateSlider({
-        Name = "Fly Speed",
-        Range = {10, 150},
-        Increment = 5,
-        CurrentValue = 50,
-        Callback = function(Value)
-            flySpeed = Value
-        end
-    })
+local tabCorner = Instance.new("UICorner")
+tabCorner.CornerRadius = UDim.new(0, 8)
+tabCorner.Parent = tabList
 
-    Movement:CreateToggle({
-        Name = "Noclip",
-        CurrentValue = false,
-        Callback = function(Value)
-            noclip = Value
-            if not noclip and wasNoclip then
-                resetCharacterCollisions(player.Character, true)
-            end
-            wasNoclip = noclip
+local tabLayout = Instance.new("UIListLayout")
+tabLayout.Padding = UDim.new(0, 6)
+tabLayout.Parent = tabList
+
+local tabPad = Instance.new("UIPadding")
+tabPad.PaddingTop = UDim.new(0, 8)
+tabPad.PaddingLeft = UDim.new(0, 8)
+tabPad.PaddingRight = UDim.new(0, 8)
+tabPad.Parent = tabList
+
+-- พื้นที่เนื้อหาขวา
+local contentHolder = Instance.new("Frame")
+contentHolder.Size = UDim2.new(1, -135, 1, -46)
+contentHolder.Position = UDim2.new(0, 129, 0, 42)
+contentHolder.BackgroundColor3 = Color3.fromRGB(25, 28, 36)
+contentHolder.BorderSizePixel = 0
+contentHolder.Parent = mainFrame
+
+local contentCorner = Instance.new("UICorner")
+contentCorner.CornerRadius = UDim.new(0, 8)
+contentCorner.Parent = contentHolder
+
+local pages = {}
+local tabButtons = {}
+
+local function createPage(name)
+    local page = Instance.new("ScrollingFrame")
+    page.Name = name .. "Page"
+    page.Size = UDim2.new(1, 0, 1, 0)
+    page.BackgroundTransparency = 1
+    page.BorderSizePixel = 0
+    page.ScrollBarThickness = 4
+    page.CanvasSize = UDim2.new(0, 0, 0, 0)
+    page.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    page.Visible = false
+    page.Parent = contentHolder
+
+    local layout = Instance.new("UIListLayout")
+    layout.Padding = UDim.new(0, 8)
+    layout.Parent = page
+
+    local pad = Instance.new("UIPadding")
+    pad.PaddingTop = UDim.new(0, 10)
+    pad.PaddingLeft = UDim.new(0, 10)
+    pad.PaddingRight = UDim.new(0, 10)
+    pad.PaddingBottom = UDim.new(0, 10)
+    pad.Parent = page
+
+    pages[name] = page
+
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(1, 0, 0, 32)
+    btn.BackgroundColor3 = Color3.fromRGB(35, 39, 50)
+    btn.TextColor3 = Color3.fromRGB(220, 225, 235)
+    btn.Font = Enum.Font.GothamSemibold
+    btn.TextSize = 13
+    btn.Text = name
+    btn.BorderSizePixel = 0
+    btn.Parent = tabList
+
+    local btnCorner = Instance.new("UICorner")
+    btnCorner.CornerRadius = UDim.new(0, 6)
+    btnCorner.Parent = btn
+
+    tabButtons[name] = btn
+
+    btn.MouseButton1Click:Connect(function()
+        for pName, pFrame in pairs(pages) do
+            pFrame.Visible = (pName == name)
+            tabButtons[pName].BackgroundColor3 = (pName == name)
+                and Color3.fromRGB(0, 175, 120)
+                or Color3.fromRGB(35, 39, 50)
+            tabButtons[pName].TextColor3 = (pName == name)
+                and Color3.fromRGB(15, 20, 18)
+                or Color3.fromRGB(220, 225, 235)
         end
-    })
+    end)
+
+    return page
+end
+
+local function addToggle(parent, text, defaultVal, callback)
+    local state = defaultVal
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(1, 0, 0, 34)
+    btn.BackgroundColor3 = state and Color3.fromRGB(34, 120, 86) or Color3.fromRGB(40, 44, 56)
+    btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    btn.Font = Enum.Font.GothamSemibold
+    btn.TextSize = 13
+    btn.Text = text .. ": " .. (state and "ON" or "OFF")
+    btn.BorderSizePixel = 0
+    btn.Parent = parent
+
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, 6)
+    corner.Parent = btn
+
+    btn.MouseButton1Click:Connect(function()
+        state = not state
+        btn.Text = text .. ": " .. (state and "ON" or "OFF")
+        btn.BackgroundColor3 = state and Color3.fromRGB(34, 120, 86) or Color3.fromRGB(40, 44, 56)
+        callback(state)
+    end)
+    return btn
+end
+
+local function addStepControl(parent, labelText, initialVal, stepVal, minVal, maxVal, callback)
+    local currentVal = initialVal
+    local row = Instance.new("Frame")
+    row.Size = UDim2.new(1, 0, 0, 34)
+    row.BackgroundColor3 = Color3.fromRGB(40, 44, 56)
+    row.BorderSizePixel = 0
+    row.Parent = parent
+
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, 6)
+    corner.Parent = row
+
+    local minusBtn = Instance.new("TextButton")
+    minusBtn.Size = UDim2.new(0, 34, 1, 0)
+    minusBtn.Position = UDim2.new(0, 0, 0, 0)
+    minusBtn.BackgroundColor3 = Color3.fromRGB(55, 60, 75)
+    minusBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    minusBtn.Font = Enum.Font.GothamBold
+    minusBtn.TextSize = 15
+    minusBtn.Text = "-"
+    minusBtn.BorderSizePixel = 0
+    minusBtn.Parent = row
+
+    local infoLabel = Instance.new("TextLabel")
+    infoLabel.Size = UDim2.new(1, -68, 1, 0)
+    infoLabel.Position = UDim2.new(0, 34, 0, 0)
+    infoLabel.BackgroundTransparency = 1
+    infoLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+    infoLabel.Font = Enum.Font.GothamSemibold
+    infoLabel.TextSize = 13
+    infoLabel.Text = labelText .. ": " .. tostring(currentVal)
+    infoLabel.Parent = row
+
+    local plusBtn = Instance.new("TextButton")
+    plusBtn.Size = UDim2.new(0, 34, 1, 0)
+    plusBtn.Position = UDim2.new(1, -34, 0, 0)
+    plusBtn.BackgroundColor3 = Color3.fromRGB(55, 60, 75)
+    plusBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    plusBtn.Font = Enum.Font.GothamBold
+    plusBtn.TextSize = 15
+    plusBtn.Text = "+"
+    plusBtn.BorderSizePixel = 0
+    plusBtn.Parent = row
+
+    local function updateVal(newVal)
+        currentVal = math.clamp(newVal, minVal, maxVal)
+        infoLabel.Text = labelText .. ": " .. tostring(currentVal)
+        callback(currentVal)
+    end
+
+    minusBtn.MouseButton1Click:Connect(function()
+        updateVal(currentVal - stepVal)
+    end)
+    plusBtn.MouseButton1Click:Connect(function()
+        updateVal(currentVal + stepVal)
+    end)
+end
+
+-- สร้างหน้าแต่ละแท็บ
+local mainPage = createPage("Main")
+local combatPage = createPage("Combat")
+local visualPage = createPage("Visual")
+local movePage = createPage("Movement")
+local settingsPage = createPage("Settings")
+
+-- เปิดหน้า Main เป็นค่าเริ่มต้น
+mainPage.Visible = true
+tabButtons["Main"].BackgroundColor3 = Color3.fromRGB(0, 175, 120)
+tabButtons["Main"].TextColor3 = Color3.fromRGB(15, 20, 18)
+
+-- เนื้อหาแท็บ Main
+local infoBox = Instance.new("TextLabel")
+infoBox.Size = UDim2.new(1, 0, 0, 68)
+infoBox.BackgroundColor3 = Color3.fromRGB(33, 37, 48)
+infoBox.TextColor3 = Color3.fromRGB(215, 225, 235)
+infoBox.Font = Enum.Font.Gotham
+infoBox.TextSize = 12
+infoBox.TextWrapped = true
+infoBox.Text = "SECRET HUB Ready\n- Head Lock + Wall Check + Auto Fire\n- ESP Character/Name + Fly + Noclip\n- กด RightShift เพื่อซ่อน/เปิดเมนู"
+infoBox.Parent = mainPage
+
+local infoCorner = Instance.new("UICorner")
+infoCorner.CornerRadius = UDim.new(0, 6)
+infoCorner.Parent = infoBox
+
+-- เนื้อหาแท็บ Combat
+addToggle(combatPage, "Aimlock (Head)", aimLock, function(v)
+    aimLock = v
+    if not v then currentLockedPlayer = nil end
+end)
+addToggle(combatPage, "Wall Check", wallCheck, function(v) wallCheck = v end)
+addToggle(combatPage, "Auto Fire (Head)", autoFireInFOV, function(v) autoFireInFOV = v end)
+addToggle(combatPage, "Team Check", teamCheck, function(v) teamCheck = v end)
+addStepControl(combatPage, "Fire Rate", fireRate, 1, 1, 25, function(v) fireRate = v end)
+addStepControl(combatPage, "Smoothness (%)", math.floor(smoothness * 100), 5, 0, 80, function(v) smoothness = v / 100 end)
+
+-- เนื้อหาแท็บ Visual
+addToggle(visualPage, "Show FOV", showFov, function(v)
+    showFov = v
+    if drawingOk and fovCircle then
+        pcall(function() fovCircle.Visible = showFov end)
+    end
+end)
+addStepControl(visualPage, "FOV Size", fovSize, 10, 50, 500, function(v)
+    fovSize = v
+    if drawingOk and fovCircle then
+        pcall(function() fovCircle.Radius = fovSize end)
+    end
+end)
+addToggle(visualPage, "ESP Character", espCharacter, function(v) espCharacter = v end)
+addToggle(visualPage, "ESP Name", espName, function(v) espName = v end)
+addToggle(visualPage, "ESP Team Check", espTeamCheck, function(v) espTeamCheck = v end)
+
+-- เนื้อหาแท็บ Movement
+addToggle(movePage, "Fly", flying, function(v)
+    flying = v
+    if not flying and wasFlying then
+        local character = player.Character
+        local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+        local root = character and character:FindFirstChild("HumanoidRootPart")
+        if humanoid then humanoid.PlatformStand = false end
+        if root then root.AssemblyLinearVelocity = Vector3.zero end
+    end
+    wasFlying = flying
+end)
+addStepControl(movePage, "Fly Speed", flySpeed, 5, 10, 150, function(v) flySpeed = v end)
+addToggle(movePage, "Noclip", noclip, function(v)
+    noclip = v
+    if not noclip and wasNoclip then
+        resetCharacterCollisions(player.Character, true)
+    end
+    wasNoclip = noclip
 end)
 
--- แท็บ Settings
-pcall(function()
-    Settings:CreateSection("Character")
-    Settings:CreateButton({
-        Name = "Reset Character",
-        Callback = function()
-            local character = player.Character
-            if character then
-                character:BreakJoints()
-            end
-        end
-    })
+-- เนื้อหาแท็บ Settings
+local resetBtn = Instance.new("TextButton")
+resetBtn.Size = UDim2.new(1, 0, 0, 34)
+resetBtn.BackgroundColor3 = Color3.fromRGB(165, 55, 65)
+resetBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+resetBtn.Font = Enum.Font.GothamBold
+resetBtn.TextSize = 13
+resetBtn.Text = "Reset Character"
+resetBtn.BorderSizePixel = 0
+resetBtn.Parent = settingsPage
+
+local resetCorner = Instance.new("UICorner")
+resetCorner.CornerRadius = UDim.new(0, 6)
+resetCorner.Parent = resetBtn
+
+resetBtn.MouseButton1Click:Connect(function()
+    if player.Character then
+        player.Character:BreakJoints()
+    end
 end)
 
 Players.PlayerRemoving:Connect(function(removedPlayer)
@@ -647,12 +805,4 @@ RunService.Heartbeat:Connect(function()
     else
         humanoid.PlatformStand = false
     end
-end)
-
-pcall(function()
-    Rayfield:Notify({
-        Title = "SECRET HUB",
-        Content = "Loaded Successfully",
-        Duration = 4
-    })
 end)
