@@ -15,24 +15,26 @@ local CoreGui = game:GetService("CoreGui")
 local player = Players.LocalPlayer
 local mouse = player:GetMouse()
 
--- สถานะฟีเจอร์
-local aimLock = false
+-- สถานะฟีเจอร์ (เปิดใช้งานให้ตั้งแต่เริ่มรัน และปิด/เปิดเองได้อิสระ)
+local aimLock = true
 local wallCheck = true
 local teamCheck = true
 local smoothness = 0.05
 local mouseAssist = true
 local aimTolerance = 10
 
-local autoFireInFOV = false
+local autoFireInFOV = true
 local fireRate = 16
 local lastShotTime = 0
 local isFiring = false
 
 local keyXTpBehind = true
 local keyLTpLoop = true
+local keyZKillOnce = true
 local tpBackDistance = 3.2
-local tpBurstShots = 4
+local tpBurstShots = 10
 local tpKillActive = false
+local tpKillAllRunning = false
 local tpKillDelay = 0.18
 local lastTpTime = 0
 local savedReturnCFrame = nil
@@ -45,7 +47,7 @@ local espName = false
 local espTeamCheck = true
 
 local godModeEnabled = false
-local speedEnabled = false
+local speedEnabled = true
 local walkSpeedValue = 28
 
 local flying = false
@@ -367,11 +369,30 @@ local function fireOnce()
 	isFiring = false
 end
 
-local function teleportBehindAndFire(targetPlayer, targetHead)
+local function positionBehindAndAim(targetPlayer, targetHead)
 	local myRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
 	local enemyRoot = targetPlayer and targetPlayer.Character and targetPlayer.Character:FindFirstChild("HumanoidRootPart")
-	local enemyHum = targetPlayer and targetPlayer.Character and targetPlayer.Character:FindFirstChildOfClass("Humanoid")
 	if not myRoot or not enemyRoot or not targetHead then
+		return false
+	end
+
+	pcall(function()
+		local backOffset = -enemyRoot.CFrame.LookVector * tpBackDistance
+		local destPos = enemyRoot.Position + backOffset + Vector3.new(0, 0.35, 0)
+		myRoot.CFrame = CFrame.lookAt(destPos, targetHead.Position)
+		myRoot.AssemblyLinearVelocity = Vector3.zero
+
+		local camera = workspace.CurrentCamera
+		if camera then
+			camera.CFrame = CFrame.lookAt(camera.CFrame.Position, targetHead.Position)
+		end
+	end)
+	return true
+end
+
+local function teleportBehindAndFire(targetPlayer, targetHead)
+	local enemyHum = targetPlayer and targetPlayer.Character and targetPlayer.Character:FindFirstChildOfClass("Humanoid")
+	if not enemyHum or not targetHead then
 		return
 	end
 
@@ -383,25 +404,69 @@ local function teleportBehindAndFire(targetPlayer, targetHead)
 			if not enemyHum or enemyHum.Health <= 0 then
 				break
 			end
-			if not myRoot.Parent or not enemyRoot.Parent or not targetHead.Parent then
+			if not positionBehindAndAim(targetPlayer, targetHead) then
 				break
 			end
-
-			pcall(function()
-				local backOffset = -enemyRoot.CFrame.LookVector * tpBackDistance
-				local destPos = enemyRoot.Position + backOffset + Vector3.new(0, 0.35, 0)
-				myRoot.CFrame = CFrame.lookAt(destPos, targetHead.Position)
-				myRoot.AssemblyLinearVelocity = Vector3.zero
-
-				local camera = workspace.CurrentCamera
-				if camera then
-					camera.CFrame = CFrame.lookAt(camera.CFrame.Position, targetHead.Position)
-				end
-			end)
-
 			fireOnce()
 			task.wait(stepDelay)
 		end
+	end)
+end
+
+-- ฟังก์ชันแยก: ไล่เก็บศัตรูทีละตัวจนหมดในรอบเดียว (กด Z หรือกดปุ่มในเมนู)
+local function triggerTpKillAllOnce()
+	if tpKillAllRunning then
+		return
+	end
+	tpKillAllRunning = true
+
+	task.spawn(function()
+		local myRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+		local returnCFrame = myRoot and myRoot.CFrame or nil
+		local stepDelay = math.clamp(1 / math.max(fireRate, 1), 0.025, 0.14)
+
+		local queue = {}
+		for _, p in ipairs(Players:GetPlayers()) do
+			local head = isValidTargetPlayer(p, math.huge, true)
+			if head then
+				table.insert(queue, p)
+			end
+		end
+
+		for _, targetPlayer in ipairs(queue) do
+			currentLockedPlayer = targetPlayer
+
+			local startWait = os.clock()
+			while true do
+				local head = isValidTargetPlayer(targetPlayer, math.huge, true)
+				local enemyHum = targetPlayer.Character and targetPlayer.Character:FindFirstChildOfClass("Humanoid")
+				if not head or not enemyHum or enemyHum.Health <= 0 then
+					break
+				end
+				if (os.clock() - startWait) > 2.2 then
+					break
+				end
+
+				if not positionBehindAndAim(targetPlayer, head) then
+					break
+				end
+				fireOnce()
+				task.wait(stepDelay)
+			end
+
+			task.wait(math.max(tpKillDelay, 0.08))
+		end
+
+		currentLockedPlayer = nil
+		local curRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+		if returnCFrame and curRoot then
+			pcall(function()
+				curRoot.CFrame = returnCFrame
+				curRoot.AssemblyLinearVelocity = Vector3.zero
+			end)
+		end
+
+		tpKillAllRunning = false
 	end)
 end
 
@@ -525,6 +590,8 @@ UIS.InputBegan:Connect(function(input, processed)
 		end
 	elseif input.KeyCode == Enum.KeyCode.L and keyLTpLoop then
 		toggleAutoTpLoop(not tpKillActive)
+	elseif input.KeyCode == Enum.KeyCode.Z and keyZKillOnce then
+		triggerTpKillAllOnce()
 	end
 end)
 
@@ -747,7 +814,7 @@ infoBox.TextColor3 = Color3.fromRGB(215, 225, 235)
 infoBox.Font = Enum.Font.Gotham
 infoBox.TextSize = 12
 infoBox.TextWrapped = true
-infoBox.Text = "SECRET HUB v2.3\n- กด X: วาร์ปหลังศัตรู + ยิงรัว | กด L: เปิด/ปิด TP Kill Loop\n- WalkSpeed: 1 - 100 | FOV: 1 - 1000\n- กด RightShift เพื่อซ่อน/เปิดเมนู"
+infoBox.Text = "SECRET HUB v2.5\n- กด Z: Kill All 1 รอบ (ไม่ลูปซ้ำ) | กด X: วาร์ปหลังศัตรู\n- Aimlock & Auto Fire เปิดออโต้ตอนรัน (กดปิด/เปิดได้)\n- TP Burst Shots: 10 | กด RightShift ซ่อน/เปิดเมนู"
 infoBox.Parent = mainPage
 
 local infoCorner = Instance.new("UICorner")
@@ -767,11 +834,17 @@ end)
 addToggle(combatPage, "Auto Fire (Head)", autoFireInFOV, function(v)
 	autoFireInFOV = v
 end)
+addToggle(combatPage, "Key [Z] Kill All (1 Round)", keyZKillOnce, function(v)
+	keyZKillOnce = v
+end)
 addToggle(combatPage, "Key [X] TP Behind Enemy", keyXTpBehind, function(v)
 	keyXTpBehind = v
 end)
 addToggle(combatPage, "Key [L] TP Kill Loop", keyLTpLoop, function(v)
 	keyLTpLoop = v
+end)
+addActionButton(combatPage, "Kill All 1 Round Now [Z]", Color3.fromRGB(145, 52, 130), function()
+	triggerTpKillAllOnce()
 end)
 addActionButton(combatPage, "TP Behind Enemy Now [X]", Color3.fromRGB(185, 70, 55), function()
 	local targetPlayer, targetHead = findNearestEnemyForTP()
@@ -787,7 +860,7 @@ updateTpLoopButtonVisual = setTpLoopBtnVisual
 addStepControl(combatPage, "TP Back Dist (x0.5)", math.floor(tpBackDistance * 2), 1, 4, 16, function(v)
 	tpBackDistance = v * 0.5
 end)
-addStepControl(combatPage, "TP Burst Shots", tpBurstShots, 1, 1, 10, function(v)
+addStepControl(combatPage, "TP Burst Shots", tpBurstShots, 1, 1, 15, function(v)
 	tpBurstShots = v
 end)
 addToggle(combatPage, "Mouse Assist", mouseAssist, function(v)
@@ -938,7 +1011,7 @@ RunService.RenderStepped:Connect(function()
 		end)
 	end
 
-	if tpKillActive then
+	if tpKillActive and not tpKillAllRunning then
 		local now = os.clock()
 		if (now - lastTpTime) >= tpKillDelay then
 			lastTpTime = now
