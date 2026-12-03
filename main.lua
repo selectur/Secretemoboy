@@ -15,15 +15,15 @@ local CoreGui = game:GetService("CoreGui")
 local player = Players.LocalPlayer
 local mouse = player:GetMouse()
 
--- สถานะฟีเจอร์ (เปิดใช้งานให้ตั้งแต่เริ่มรัน และปิด/เปิดเองได้อิสระ)
-local aimLock = true
+-- สถานะฟีเจอร์ (เริ่มต้นเป็น OFF เหมือนเดิม กดเปิด/ปิดเองได้อิสระ)
+local aimLock = false
 local wallCheck = true
 local teamCheck = true
 local smoothness = 0.05
 local mouseAssist = true
 local aimTolerance = 10
 
-local autoFireInFOV = true
+local autoFireInFOV = false
 local fireRate = 16
 local lastShotTime = 0
 local isFiring = false
@@ -47,7 +47,7 @@ local espName = false
 local espTeamCheck = true
 
 local godModeEnabled = false
-local speedEnabled = true
+local speedEnabled = false
 local walkSpeedValue = 28
 
 local flying = false
@@ -627,7 +627,7 @@ contentHolder.Parent = mainFrame
 
 local contentCorner = Instance.new("UICorner")
 contentCorner.CornerRadius = UDim.new(0, 8)
-contentCorner.Parent = contentHolder
+contentHolder.Parent = contentHolder
 
 local pages = {}
 local tabButtons = {}
@@ -814,7 +814,7 @@ infoBox.TextColor3 = Color3.fromRGB(215, 225, 235)
 infoBox.Font = Enum.Font.Gotham
 infoBox.TextSize = 12
 infoBox.TextWrapped = true
-infoBox.Text = "SECRET HUB v2.5\n- กด Z: Kill All 1 รอบ (ไม่ลูปซ้ำ) | กด X: วาร์ปหลังศัตรู\n- Aimlock & Auto Fire เปิดออโต้ตอนรัน (กดปิด/เปิดได้)\n- TP Burst Shots: 10 | กด RightShift ซ่อน/เปิดเมนู"
+infoBox.Text = "SECRET HUB v2.6\n- กด Z: Kill All 1 รอบ (ไม่ลูปซ้ำ) | กด X: วาร์ปหลังศัตรู\n- Aimlock & Auto Fire: กดเปิด/ปิดเองในแท็บ Combat\n- TP Burst Shots: 10 | กด RightShift ซ่อน/เปิดเมนู"
 infoBox.Parent = mainPage
 
 local infoCorner = Instance.new("UICorner")
