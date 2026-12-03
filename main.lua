@@ -24,13 +24,16 @@ local mouseAssist = true
 local aimTolerance = 10
 
 local autoFireInFOV = false
-local fireRate = 14
+local fireRate = 16
 local lastShotTime = 0
 local isFiring = false
 
 local keyXTpBehind = true
+local keyLTpLoop = true
+local tpBackDistance = 3.2
+local tpBurstShots = 4
 local tpKillActive = false
-local tpKillDelay = 0.25
+local tpKillDelay = 0.18
 local lastTpTime = 0
 local savedReturnCFrame = nil
 
@@ -41,6 +44,7 @@ local espCharacter = false
 local espName = false
 local espTeamCheck = true
 
+local godModeEnabled = false
 local speedEnabled = false
 local walkSpeedValue = 28
 
@@ -51,6 +55,9 @@ local wasFlying = false
 local wasNoclip = false
 
 local currentLockedPlayer = nil
+
+local toggleAutoTpLoop
+local updateTpLoopButtonVisual
 
 -- Drawing FOV Circle (ถ้า Executor รองรับ)
 local fovCircle
@@ -320,8 +327,8 @@ local function guideMouseToHead(targetHead, screenPos)
 		local camera = workspace.CurrentCamera
 		if camera then
 			local center = Vector2.new(camera.ViewportSize.X / 2, camera.ViewportSize.Y / 2)
-			local deltaX = (screenPos.X - center.X) * 0.45
-			local deltaY = (screenPos.Y - center.Y) * 0.45
+			local deltaX = (screenPos.X - center.X) * 0.55
+			local deltaY = (screenPos.Y - center.Y) * 0.55
 			if math.abs(deltaX) > 0.5 or math.abs(deltaY) > 0.5 then
 				pcall(function()
 					mousemoverel(deltaX, deltaY)
@@ -348,7 +355,7 @@ local function fireOnce()
 	if type(mouse1press) == "function" and type(mouse1release) == "function" then
 		pcall(function()
 			mouse1press()
-			task.wait(0.015)
+			task.wait(0.01)
 			mouse1release()
 		end)
 	elseif type(mouse1click) == "function" then
@@ -363,25 +370,55 @@ end
 local function teleportBehindAndFire(targetPlayer, targetHead)
 	local myRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
 	local enemyRoot = targetPlayer and targetPlayer.Character and targetPlayer.Character:FindFirstChild("HumanoidRootPart")
+	local enemyHum = targetPlayer and targetPlayer.Character and targetPlayer.Character:FindFirstChildOfClass("Humanoid")
 	if not myRoot or not enemyRoot or not targetHead then
 		return
 	end
 
 	currentLockedPlayer = targetPlayer
 
-	pcall(function()
-		local backOffset = -enemyRoot.CFrame.LookVector * 4.2
-		local destPos = enemyRoot.Position + backOffset + Vector3.new(0, 0.5, 0)
-		myRoot.CFrame = CFrame.lookAt(destPos, targetHead.Position)
-		myRoot.AssemblyLinearVelocity = Vector3.zero
+	task.spawn(function()
+		local stepDelay = math.clamp(1 / math.max(fireRate, 1), 0.025, 0.15)
+		for _ = 1, tpBurstShots do
+			if not enemyHum or enemyHum.Health <= 0 then
+				break
+			end
+			if not myRoot.Parent or not enemyRoot.Parent or not targetHead.Parent then
+				break
+			end
 
-		local camera = workspace.CurrentCamera
-		if camera then
-			camera.CFrame = CFrame.lookAt(camera.CFrame.Position, targetHead.Position)
+			pcall(function()
+				local backOffset = -enemyRoot.CFrame.LookVector * tpBackDistance
+				local destPos = enemyRoot.Position + backOffset + Vector3.new(0, 0.35, 0)
+				myRoot.CFrame = CFrame.lookAt(destPos, targetHead.Position)
+				myRoot.AssemblyLinearVelocity = Vector3.zero
+
+				local camera = workspace.CurrentCamera
+				if camera then
+					camera.CFrame = CFrame.lookAt(camera.CFrame.Position, targetHead.Position)
+				end
+			end)
+
+			fireOnce()
+			task.wait(stepDelay)
 		end
 	end)
+end
 
-	task.spawn(fireOnce)
+toggleAutoTpLoop = function(state)
+	tpKillActive = state
+	local myRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+	if tpKillActive and myRoot then
+		savedReturnCFrame = myRoot.CFrame
+	elseif not tpKillActive and savedReturnCFrame and myRoot then
+		pcall(function()
+			myRoot.CFrame = savedReturnCFrame
+		end)
+		savedReturnCFrame = nil
+	end
+	if updateTpLoopButtonVisual then
+		updateTpLoopButtonVisual(tpKillActive)
+	end
 end
 
 -- สร้าง ScreenGui หลัก
@@ -486,6 +523,8 @@ UIS.InputBegan:Connect(function(input, processed)
 		if targetPlayer and targetHead then
 			teleportBehindAndFire(targetPlayer, targetHead)
 		end
+	elseif input.KeyCode == Enum.KeyCode.L and keyLTpLoop then
+		toggleAutoTpLoop(not tpKillActive)
 	end
 end)
 
@@ -598,13 +637,17 @@ local function addToggle(parent, text, defaultVal, callback)
 	corner.CornerRadius = UDim.new(0, 6)
 	corner.Parent = btn
 
-	btn.MouseButton1Click:Connect(function()
-		state = not state
+	local function setVisual(newState)
+		state = newState
 		btn.Text = text .. ": " .. (state and "ON" or "OFF")
 		btn.BackgroundColor3 = state and Color3.fromRGB(34, 120, 86) or Color3.fromRGB(40, 44, 56)
+	end
+
+	btn.MouseButton1Click:Connect(function()
+		setVisual(not state)
 		callback(state)
 	end)
-	return btn
+	return btn, setVisual
 end
 
 local function addActionButton(parent, text, bgColor, callback)
@@ -704,7 +747,7 @@ infoBox.TextColor3 = Color3.fromRGB(215, 225, 235)
 infoBox.Font = Enum.Font.Gotham
 infoBox.TextSize = 12
 infoBox.TextWrapped = true
-infoBox.Text = "SECRET HUB v2.1\n- กดปุ่ม X: วาร์ปไปข้างหลังศัตรู + ยิงทันที\n- WalkSpeed: ปรับได้ 1 - 100 | FOV: ปรับได้ 1 - 1000\n- กด RightShift เพื่อซ่อน/เปิดเมนู"
+infoBox.Text = "SECRET HUB v2.3\n- กด X: วาร์ปหลังศัตรู + ยิงรัว | กด L: เปิด/ปิด TP Kill Loop\n- WalkSpeed: 1 - 100 | FOV: 1 - 1000\n- กด RightShift เพื่อซ่อน/เปิดเมนู"
 infoBox.Parent = mainPage
 
 local infoCorner = Instance.new("UICorner")
@@ -727,23 +770,25 @@ end)
 addToggle(combatPage, "Key [X] TP Behind Enemy", keyXTpBehind, function(v)
 	keyXTpBehind = v
 end)
+addToggle(combatPage, "Key [L] TP Kill Loop", keyLTpLoop, function(v)
+	keyLTpLoop = v
+end)
 addActionButton(combatPage, "TP Behind Enemy Now [X]", Color3.fromRGB(185, 70, 55), function()
 	local targetPlayer, targetHead = findNearestEnemyForTP()
 	if targetPlayer and targetHead then
 		teleportBehindAndFire(targetPlayer, targetHead)
 	end
 end)
-addToggle(combatPage, "Auto TP Kill Loop", tpKillActive, function(v)
-	tpKillActive = v
-	local myRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
-	if v and myRoot then
-		savedReturnCFrame = myRoot.CFrame
-	elseif not v and savedReturnCFrame and myRoot then
-		pcall(function()
-			myRoot.CFrame = savedReturnCFrame
-		end)
-		savedReturnCFrame = nil
-	end
+local _, setTpLoopBtnVisual = addToggle(combatPage, "Auto TP Kill Loop [L]", tpKillActive, function(v)
+	toggleAutoTpLoop(v)
+end)
+updateTpLoopButtonVisual = setTpLoopBtnVisual
+
+addStepControl(combatPage, "TP Back Dist (x0.5)", math.floor(tpBackDistance * 2), 1, 4, 16, function(v)
+	tpBackDistance = v * 0.5
+end)
+addStepControl(combatPage, "TP Burst Shots", tpBurstShots, 1, 1, 10, function(v)
+	tpBurstShots = v
 end)
 addToggle(combatPage, "Mouse Assist", mouseAssist, function(v)
 	mouseAssist = v
@@ -792,6 +837,22 @@ addToggle(visualPage, "ESP Team Check", espTeamCheck, function(v)
 end)
 
 -- เนื้อหาแท็บ Movement
+addToggle(movePage, "God / Anti-Down", godModeEnabled, function(v)
+	godModeEnabled = v
+	local humanoid = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+	if humanoid and v then
+		pcall(function()
+			if humanoid.MaxHealth > 0 then
+				humanoid.Health = humanoid.MaxHealth
+			end
+			humanoid:SetStateEnabled(Enum.HumanoidStateType.Dead, false)
+		end)
+	elseif humanoid and not v then
+		pcall(function()
+			humanoid:SetStateEnabled(Enum.HumanoidStateType.Dead, true)
+		end)
+	end
+end)
 addToggle(movePage, "Speed", speedEnabled, function(v)
 	speedEnabled = v
 	local humanoid = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
@@ -991,6 +1052,17 @@ RunService.Heartbeat:Connect(function()
 		return
 	end
 
+	if godModeEnabled then
+		pcall(function()
+			if humanoid.MaxHealth > 0 and humanoid.Health < humanoid.MaxHealth then
+				humanoid.Health = humanoid.MaxHealth
+			end
+			if not flying then
+				humanoid.PlatformStand = false
+			end
+		end)
+	end
+
 	if speedEnabled and humanoid.WalkSpeed ~= walkSpeedValue then
 		humanoid.WalkSpeed = walkSpeedValue
 	end
@@ -1028,7 +1100,7 @@ RunService.Heartbeat:Connect(function()
 			direction.Magnitude > 0
 			and direction.Unit * flySpeed
 			or Vector3.zero
-	else
+	elseif not godModeEnabled then
 		humanoid.PlatformStand = false
 	end
 end)
