@@ -15,23 +15,24 @@ local CoreGui = game:GetService("CoreGui")
 local player = Players.LocalPlayer
 local mouse = player:GetMouse()
 
--- สถานะฟีเจอร์
-local aimLock = false
+-- สถานะฟีเจอร์ (เปิดใช้งานให้ตั้งแต่เริ่มรัน และปิด/เปิดเองได้อิสระ)
+local aimLock = true
 local wallCheck = true
 local teamCheck = true
 local smoothness = 0.05
 local mouseAssist = true
 local aimTolerance = 10
 
-local autoFireInFOV = false
+local autoFireInFOV = true
 local fireRate = 16
 local lastShotTime = 0
 local isFiring = false
 
 local keyXTpBehind = true
 local keyLTpLoop = true
+local keyZKillOnce = true
 local tpBackDistance = 3.2
-local tpBurstShots = 4
+local tpBurstShots = 10
 local tpKillActive = false
 local tpKillAllRunning = false
 local tpKillDelay = 0.18
@@ -46,7 +47,7 @@ local espName = false
 local espTeamCheck = true
 
 local godModeEnabled = false
-local speedEnabled = false
+local speedEnabled = true
 local walkSpeedValue = 28
 
 local flying = false
@@ -412,7 +413,7 @@ local function teleportBehindAndFire(targetPlayer, targetHead)
 	end)
 end
 
--- ฟังก์ชันแยก: ไล่เก็บศัตรูทีละตัวจนหมดในรอบเดียว (ไม่ลูปซ้ำรอบใหม่)
+-- ฟังก์ชันแยก: ไล่เก็บศัตรูทีละตัวจนหมดในรอบเดียว (กด Z หรือกดปุ่มในเมนู)
 local function triggerTpKillAllOnce()
 	if tpKillAllRunning then
 		return
@@ -424,7 +425,6 @@ local function triggerTpKillAllOnce()
 		local returnCFrame = myRoot and myRoot.CFrame or nil
 		local stepDelay = math.clamp(1 / math.max(fireRate, 1), 0.025, 0.14)
 
-		-- เก็บรายชื่อเป้าหมายที่ยังมีชีวิต ณ ตอนกดรอบนี้
 		local queue = {}
 		for _, p in ipairs(Players:GetPlayers()) do
 			local head = isValidTargetPlayer(p, math.huge, true)
@@ -443,7 +443,7 @@ local function triggerTpKillAllOnce()
 				if not head or not enemyHum or enemyHum.Health <= 0 then
 					break
 				end
-				if (os.clock() - startWait) > 1.8 then
+				if (os.clock() - startWait) > 2.2 then
 					break
 				end
 
@@ -590,6 +590,8 @@ UIS.InputBegan:Connect(function(input, processed)
 		end
 	elseif input.KeyCode == Enum.KeyCode.L and keyLTpLoop then
 		toggleAutoTpLoop(not tpKillActive)
+	elseif input.KeyCode == Enum.KeyCode.Z and keyZKillOnce then
+		triggerTpKillAllOnce()
 	end
 end)
 
@@ -812,7 +814,7 @@ infoBox.TextColor3 = Color3.fromRGB(215, 225, 235)
 infoBox.Font = Enum.Font.Gotham
 infoBox.TextSize = 12
 infoBox.TextWrapped = true
-infoBox.Text = "SECRET HUB v2.4\n- กด X: วาร์ปหลังศัตรู + ยิงรัว | กด L: สลับ TP Kill Loop\n- TP Kill All: กด 1 ครั้งไล่เก็บทีละตัวจนหมดรอบ\n- WalkSpeed: 1 - 100 | FOV: 1 - 1000"
+infoBox.Text = "SECRET HUB v2.5\n- กด Z: Kill All 1 รอบ (ไม่ลูปซ้ำ) | กด X: วาร์ปหลังศัตรู\n- Aimlock & Auto Fire เปิดออโต้ตอนรัน (กดปิด/เปิดได้)\n- TP Burst Shots: 10 | กด RightShift ซ่อน/เปิดเมนู"
 infoBox.Parent = mainPage
 
 local infoCorner = Instance.new("UICorner")
@@ -832,20 +834,23 @@ end)
 addToggle(combatPage, "Auto Fire (Head)", autoFireInFOV, function(v)
 	autoFireInFOV = v
 end)
+addToggle(combatPage, "Key [Z] Kill All (1 Round)", keyZKillOnce, function(v)
+	keyZKillOnce = v
+end)
 addToggle(combatPage, "Key [X] TP Behind Enemy", keyXTpBehind, function(v)
 	keyXTpBehind = v
 end)
 addToggle(combatPage, "Key [L] TP Kill Loop", keyLTpLoop, function(v)
 	keyLTpLoop = v
 end)
+addActionButton(combatPage, "Kill All 1 Round Now [Z]", Color3.fromRGB(145, 52, 130), function()
+	triggerTpKillAllOnce()
+end)
 addActionButton(combatPage, "TP Behind Enemy Now [X]", Color3.fromRGB(185, 70, 55), function()
 	local targetPlayer, targetHead = findNearestEnemyForTP()
 	if targetPlayer and targetHead then
 		teleportBehindAndFire(targetPlayer, targetHead)
 	end
-end)
-addActionButton(combatPage, "TP Kill All (Once / No Loop)", Color3.fromRGB(145, 52, 130), function()
-	triggerTpKillAllOnce()
 end)
 local _, setTpLoopBtnVisual = addToggle(combatPage, "Auto TP Kill Loop [L]", tpKillActive, function(v)
 	toggleAutoTpLoop(v)
@@ -855,7 +860,7 @@ updateTpLoopButtonVisual = setTpLoopBtnVisual
 addStepControl(combatPage, "TP Back Dist (x0.5)", math.floor(tpBackDistance * 2), 1, 4, 16, function(v)
 	tpBackDistance = v * 0.5
 end)
-addStepControl(combatPage, "TP Burst Shots", tpBurstShots, 1, 1, 10, function(v)
+addStepControl(combatPage, "TP Burst Shots", tpBurstShots, 1, 1, 15, function(v)
 	tpBurstShots = v
 end)
 addToggle(combatPage, "Mouse Assist", mouseAssist, function(v)
