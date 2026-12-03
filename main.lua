@@ -627,7 +627,7 @@ contentHolder.Parent = mainFrame
 
 local contentCorner = Instance.new("UICorner")
 contentCorner.CornerRadius = UDim.new(0, 8)
-contentHolder.Parent = contentHolder
+contentCorner.Parent = contentHolder
 
 local pages = {}
 local tabButtons = {}
@@ -814,7 +814,7 @@ infoBox.TextColor3 = Color3.fromRGB(215, 225, 235)
 infoBox.Font = Enum.Font.Gotham
 infoBox.TextSize = 12
 infoBox.TextWrapped = true
-infoBox.Text = "SECRET HUB v2.6\n- กด Z: Kill All 1 รอบ (ไม่ลูปซ้ำ) | กด X: วาร์ปหลังศัตรู\n- Aimlock & Auto Fire: กดเปิด/ปิดเองในแท็บ Combat\n- TP Burst Shots: 10 | กด RightShift ซ่อน/เปิดเมนู"
+infoBox.Text = "SECRET HUB v2.7\n- กด Z: Kill All 1 รอบ (ไม่ลูปซ้ำ) | กด X: วาร์ปหลังศัตรู\n- Aimlock & Auto Fire: กดเปิด/ปิดเองในแท็บ Combat\n- TP Burst Shots: 10 | กด RightShift ซ่อน/เปิดเมนู"
 infoBox.Parent = mainPage
 
 local infoCorner = Instance.new("UICorner")
