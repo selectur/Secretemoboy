@@ -792,4 +792,434 @@ local function addStepControl(parent, labelText, initialVal, stepVal, minVal, ma
 	minusBtn.Font = Enum.Font.GothamBold
 	minusBtn.TextSize = 15
 	minusBtn.Text = "-"
-	minusBtn.BorderSizePixel =
+	minusBtn.BorderSizePixel = 0
+	minusBtn.Parent = row
+
+	local infoLabel = Instance.new("TextLabel")
+	infoLabel.Size = UDim2.new(1, -68, 1, 0)
+	infoLabel.Position = UDim2.new(0, 34, 0, 0)
+	infoLabel.BackgroundTransparency = 1
+	infoLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+	infoLabel.Font = Enum.Font.GothamSemibold
+	infoLabel.TextSize = 13
+	infoLabel.Text = labelText .. ": " .. tostring(currentVal)
+	infoLabel.Parent = row
+
+	local plusBtn = Instance.new("TextButton")
+	plusBtn.Size = UDim2.new(0, 34, 1, 0)
+	plusBtn.Position = UDim2.new(1, -34, 0, 0)
+	plusBtn.BackgroundColor3 = Color3.fromRGB(55, 60, 75)
+	plusBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+	plusBtn.Font = Enum.Font.GothamBold
+	plusBtn.TextSize = 15
+	plusBtn.Text = "+"
+	plusBtn.BorderSizePixel = 0
+	plusBtn.Parent = row
+
+	local function updateVal(newVal)
+		currentVal = math.clamp(newVal, minVal, maxVal)
+		infoLabel.Text = labelText .. ": " .. tostring(currentVal)
+		callback(currentVal)
+	end
+
+	minusBtn.MouseButton1Click:Connect(function()
+		updateVal(currentVal - stepVal)
+	end)
+	plusBtn.MouseButton1Click:Connect(function()
+		updateVal(currentVal + stepVal)
+	end)
+end
+
+-- สร้างหน้าแต่ละแท็บ
+local mainPage = createPage("Main")
+local combatPage = createPage("Combat")
+local visualPage = createPage("Visual")
+local movePage = createPage("Movement")
+local settingsPage = createPage("Settings")
+
+-- เปิดหน้า Main เป็นค่าเริ่มต้น
+mainPage.Visible = true
+tabButtons["Main"].BackgroundColor3 = Color3.fromRGB(0, 175, 120)
+tabButtons["Main"].TextColor3 = Color3.fromRGB(15, 20, 18)
+
+-- เนื้อหาแท็บ Main
+local infoPos, infoSize = claimRowPos(mainPage, 122)
+local infoBox = Instance.new("TextLabel")
+infoBox.Position = infoPos
+infoBox.Size = infoSize
+infoBox.BackgroundColor3 = Color3.fromRGB(33, 37, 48)
+infoBox.TextColor3 = Color3.fromRGB(215, 225, 235)
+infoBox.Font = Enum.Font.Gotham
+infoBox.TextSize = 12
+infoBox.TextWrapped = true
+infoBox.Text = "SECRET HUB v3.0\n- กด Z: Kill All 1 รอบ | กด X: วาร์ปหลังศัตรู | กด L: TP Loop\n- เพิ่ม Invisible & Third Person ในแท็บ Visual\n- เพิ่ม 360 Spin ในแท็บ Movement\n- Aimlock & Auto Fire: กดเปิด/ปิดเองในแท็บ Combat"
+infoBox.Parent = mainPage
+
+-- เนื้อหาแท็บ Combat
+addToggle(combatPage, "Aimlock (Head)", aimLock, function(v)
+	aimLock = v
+	if not v then
+		currentLockedPlayer = nil
+	end
+end)
+addToggle(combatPage, "Wall Check", wallCheck, function(v)
+	wallCheck = v
+end)
+addToggle(combatPage, "Auto Fire (On Sight)", autoFireInFOV, function(v)
+	autoFireInFOV = v
+end)
+addActionButton(combatPage, "Kill All 1 Round Now [Z]", Color3.fromRGB(145, 52, 130), function()
+	triggerTpKillAllOnce()
+end)
+addActionButton(combatPage, "TP Behind Enemy Now [X]", Color3.fromRGB(185, 70, 55), function()
+	local targetPlayer, targetHead = findNearestEnemyForTP()
+	if targetPlayer and targetHead then
+		teleportBehindAndFire(targetPlayer, targetHead)
+	end
+end)
+local _, setTpLoopBtnVisual = addToggle(combatPage, "Auto TP Kill Loop [L]", tpKillActive, function(v)
+	toggleAutoTpLoop(v)
+end)
+updateTpLoopButtonVisual = setTpLoopBtnVisual
+
+addStepControl(combatPage, "TP Burst Shots", tpBurstShots, 1, 1, 15, function(v)
+	tpBurstShots = v
+end)
+addStepControl(combatPage, "Fire Rate", fireRate, 1, 1, 30, function(v)
+	fireRate = v
+end)
+addStepControl(combatPage, "Aim Tolerance (px)", aimTolerance, 4, 4, 80, function(v)
+	aimTolerance = v
+end)
+addToggle(combatPage, "Team Check", teamCheck, function(v)
+	teamCheck = v
+end)
+
+-- เนื้อหาแท็บ Visual
+addToggle(visualPage, "Invisible", invisibleEnabled, function(v)
+	invisibleEnabled = v
+	if not invisibleEnabled and wasInvisible then
+		applyCharacterVisibility(player.Character, false)
+	end
+	wasInvisible = invisibleEnabled
+end)
+addToggle(visualPage, "Third Person View", thirdPersonEnabled, function(v)
+	thirdPersonEnabled = v
+	applyThirdPersonView(v)
+	wasThirdPerson = v
+end)
+addToggle(visualPage, "Show FOV", showFov, function(v)
+	showFov = v
+	if drawingOk and fovCircle then
+		pcall(function()
+			fovCircle.Visible = showFov
+		end)
+	end
+end)
+addStepControl(visualPage, "FOV Size (1-1000)", fovSize, 15, 1, 1000, function(v)
+	fovSize = v
+	if drawingOk and fovCircle then
+		pcall(function()
+			fovCircle.Radius = fovSize
+		end)
+	end
+end)
+addToggle(visualPage, "ESP Character", espCharacter, function(v)
+	espCharacter = v
+end)
+addToggle(visualPage, "ESP Name", espName, function(v)
+	espName = v
+end)
+addToggle(visualPage, "ESP Team Check", espTeamCheck, function(v)
+	espTeamCheck = v
+end)
+
+-- เนื้อหาแท็บ Movement
+addToggle(movePage, "360 Spin", spin360Enabled, function(v)
+	spin360Enabled = v
+end)
+addStepControl(movePage, "Spin Speed", spinSpeed, 2, 2, 60, function(v)
+	spinSpeed = v
+end)
+addToggle(movePage, "God / Anti-Down", godModeEnabled, function(v)
+	godModeEnabled = v
+	local humanoid = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+	if humanoid and v then
+		pcall(function()
+			if humanoid.MaxHealth > 0 then
+				humanoid.Health = humanoid.MaxHealth
+			end
+			humanoid:SetStateEnabled(Enum.HumanoidStateType.Dead, false)
+		end)
+	elseif humanoid and not v then
+		pcall(function()
+			humanoid:SetStateEnabled(Enum.HumanoidStateType.Dead, true)
+		end)
+	end
+end)
+addToggle(movePage, "Speed", speedEnabled, function(v)
+	speedEnabled = v
+	local humanoid = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+	if humanoid and not v then
+		humanoid.WalkSpeed = 16
+	end
+end)
+addStepControl(movePage, "WalkSpeed (1-100)", walkSpeedValue, 2, 1, 100, function(v)
+	walkSpeedValue = v
+	local humanoid = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+	if humanoid and speedEnabled then
+		humanoid.WalkSpeed = walkSpeedValue
+	end
+end)
+addToggle(movePage, "Fly", flying, function(v)
+	flying = v
+	if not flying and wasFlying then
+		local character = player.Character
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		local root = character and character:FindFirstChild("HumanoidRootPart")
+		if humanoid then
+			humanoid.PlatformStand = false
+		end
+		if root then
+			root.AssemblyLinearVelocity = Vector3.zero
+		end
+	end
+	wasFlying = flying
+end)
+addStepControl(movePage, "Fly Speed", flySpeed, 5, 10, 150, function(v)
+	flySpeed = v
+end)
+addToggle(movePage, "Noclip", noclip, function(v)
+	noclip = v
+	if not noclip and wasNoclip then
+		resetCharacterCollisions(player.Character, true)
+	end
+	wasNoclip = noclip
+end)
+
+-- เนื้อหาแท็บ Settings
+local resetPos, resetSize = claimRowPos(settingsPage, 34)
+local resetBtn = Instance.new("TextButton")
+resetBtn.Position = resetPos
+resetBtn.Size = resetSize
+resetBtn.BackgroundColor3 = Color3.fromRGB(165, 55, 65)
+resetBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+resetBtn.Font = Enum.Font.GothamBold
+resetBtn.TextSize = 13
+resetBtn.Text = "Reset Character"
+resetBtn.BorderSizePixel = 0
+resetBtn.Parent = settingsPage
+
+resetBtn.MouseButton1Click:Connect(function()
+	if player.Character then
+		player.Character:BreakJoints()
+	end
+end)
+
+Players.PlayerRemoving:Connect(function(removedPlayer)
+	if currentLockedPlayer == removedPlayer then
+		currentLockedPlayer = nil
+	end
+	clearPlayerESP(removedPlayer)
+end)
+
+RunService.RenderStepped:Connect(function(dt)
+	local camera = workspace.CurrentCamera
+	if not camera then
+		return
+	end
+
+	local center = Vector2.new(camera.ViewportSize.X / 2, camera.ViewportSize.Y / 2)
+
+	if drawingOk and fovCircle then
+		pcall(function()
+			fovCircle.Position = center
+			fovCircle.Radius = fovSize
+			fovCircle.Visible = showFov
+			fovCircle.Color = currentLockedPlayer and Color3.fromRGB(255, 65, 65) or Color3.fromRGB(0, 255, 170)
+		end)
+	end
+
+	if tpKillActive and not tpKillAllRunning then
+		local now = os.clock()
+		if (now - lastTpTime) >= tpKillDelay then
+			lastTpTime = now
+			local targetPlayer, targetHead = findNearestEnemyForTP()
+			if targetPlayer and targetHead then
+				teleportBehindAndFire(targetPlayer, targetHead)
+			end
+		end
+	end
+
+	local targetHead = (aimLock or autoFireInFOV) and resolveTargetHead() or nil
+	local headScreenPos, onScreen
+
+	if targetHead then
+		headScreenPos, onScreen = camera:WorldToViewportPoint(targetHead.Position)
+	end
+
+	if aimLock and targetHead then
+		local targetCFrame = CFrame.lookAt(camera.CFrame.Position, targetHead.Position)
+		if smoothness <= 0 then
+			camera.CFrame = targetCFrame
+		else
+			local alpha = math.clamp(1 - smoothness, 0.12, 1)
+			camera.CFrame = camera.CFrame:Lerp(targetCFrame, alpha)
+		end
+		if onScreen and headScreenPos and headScreenPos.Z > 0 then
+			guideMouseToHead(targetHead, headScreenPos)
+		end
+	end
+
+	if autoFireInFOV and targetHead and fireRate > 0 and onScreen and headScreenPos and headScreenPos.Z > 0 then
+		local aimError = (Vector2.new(headScreenPos.X, headScreenPos.Y) - center).Magnitude
+		if aimError <= aimTolerance then
+			local interval = 1 / fireRate
+			local now = os.clock()
+			if (now - lastShotTime) >= interval then
+				lastShotTime = now
+				task.spawn(fireOnce)
+			end
+		end
+	end
+
+	if invisibleEnabled then
+		applyCharacterVisibility(player.Character, true)
+	end
+
+	if thirdPersonEnabled then
+		applyThirdPersonView(true)
+	elseif wasThirdPerson then
+		applyThirdPersonView(false)
+		wasThirdPerson = false
+	end
+
+	for _, targetPlayer in ipairs(Players:GetPlayers()) do
+		if targetPlayer == player then
+			clearPlayerESP(targetPlayer)
+			continue
+		end
+
+		local sameTeam = espTeamCheck and isSameTeam(targetPlayer)
+		local character = targetPlayer.Character
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		local head = character and character:FindFirstChild("Head")
+		local root = character and character:FindFirstChild("HumanoidRootPart")
+
+		local isValidESP = (not sameTeam) and character and humanoid and humanoid.Health > 0
+
+		if espCharacter and isValidESP then
+			local hl = ensureHighlight(targetPlayer, character)
+			if hl then
+				pcall(function()
+					hl.Enabled = true
+					hl.FillColor = (targetPlayer == currentLockedPlayer)
+						and Color3.fromRGB(255, 210, 0)
+						or Color3.fromRGB(255, 70, 70)
+					hl.OutlineColor = Color3.fromRGB(255, 255, 255)
+				end)
+			end
+		else
+			if highlights[targetPlayer] then
+				pcall(function()
+					highlights[targetPlayer].Enabled = false
+				end)
+			end
+		end
+
+		local tag = ensureNameTag(targetPlayer)
+		if tag then
+			if espName and isValidESP and (head or root) then
+				local anchorPart = head or root
+				local worldPos = anchorPart.Position + Vector3.new(0, 2.2, 0)
+				local screenPos, tagOnScreen = camera:WorldToViewportPoint(worldPos)
+				if tagOnScreen and screenPos.Z > 0 then
+					pcall(function()
+						tag.Position = Vector2.new(screenPos.X, screenPos.Y)
+						tag.Text = string.format("%s [%d]", targetPlayer.DisplayName, math.floor(humanoid.Health))
+						tag.Visible = true
+					end)
+				else
+					pcall(function()
+						tag.Visible = false
+					end)
+				end
+			else
+				pcall(function()
+					tag.Visible = false
+				end)
+			end
+		end
+	end
+end)
+
+RunService.Heartbeat:Connect(function(dt)
+	local character = player.Character
+	if not character then
+		return
+	end
+
+	local humanoid = character:FindFirstChildOfClass("Humanoid")
+	local root = character:FindFirstChild("HumanoidRootPart")
+	if not humanoid or not root then
+		return
+	end
+
+	if spin360Enabled and not aimLock and not tpKillAllRunning then
+		pcall(function()
+			root.CFrame = root.CFrame * CFrame.Angles(0, math.rad(spinSpeed * 20) * (dt or 0.016), 0)
+		end)
+	end
+
+	if godModeEnabled then
+		pcall(function()
+			if humanoid.MaxHealth > 0 and humanoid.Health < humanoid.MaxHealth then
+				humanoid.Health = humanoid.MaxHealth
+			end
+			if not flying then
+				humanoid.PlatformStand = false
+			end
+		end)
+	end
+
+	if speedEnabled and humanoid.WalkSpeed ~= walkSpeedValue then
+		humanoid.WalkSpeed = walkSpeedValue
+	end
+
+	if noclip then
+		resetCharacterCollisions(character, false)
+	end
+
+	if flying then
+		humanoid.PlatformStand = true
+
+		local camera = workspace.CurrentCamera
+		local direction = Vector3.zero
+
+		if UIS:IsKeyDown(Enum.KeyCode.W) then
+			direction += camera.CFrame.LookVector
+		end
+		if UIS:IsKeyDown(Enum.KeyCode.S) then
+			direction -= camera.CFrame.LookVector
+		end
+		if UIS:IsKeyDown(Enum.KeyCode.A) then
+			direction -= camera.CFrame.RightVector
+		end
+		if UIS:IsKeyDown(Enum.KeyCode.D) then
+			direction += camera.CFrame.RightVector
+		end
+		if UIS:IsKeyDown(Enum.KeyCode.Space) then
+			direction += Vector3.yAxis
+		end
+		if UIS:IsKeyDown(Enum.KeyCode.LeftControl) then
+			direction -= Vector3.yAxis
+		end
+
+		root.AssemblyLinearVelocity =
+			direction.Magnitude > 0
+			and direction.Unit * flySpeed
+			or Vector3.zero
+	elseif not godModeEnabled then
+		humanoid.PlatformStand = false
+	end
+end)
