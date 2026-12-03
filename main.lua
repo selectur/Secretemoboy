@@ -15,7 +15,7 @@ local CoreGui = game:GetService("CoreGui")
 local player = Players.LocalPlayer
 local mouse = player:GetMouse()
 
--- สถานะฟีเจอร์ (เริ่มต้นเป็น OFF เหมือนเดิม กดเปิด/ปิดเองได้อิสระ)
+-- สถานะฟีเจอร์
 local aimLock = false
 local wallCheck = true
 local teamCheck = true
@@ -30,9 +30,8 @@ local isFiring = false
 
 local keyXTpBehind = true
 local keyLTpLoop = true
-local keyZKillOnce = true
 local tpBackDistance = 3.2
-local tpBurstShots = 10
+local tpBurstShots = 4
 local tpKillActive = false
 local tpKillAllRunning = false
 local tpKillDelay = 0.18
@@ -413,7 +412,7 @@ local function teleportBehindAndFire(targetPlayer, targetHead)
 	end)
 end
 
--- ฟังก์ชันแยก: ไล่เก็บศัตรูทีละตัวจนหมดในรอบเดียว (กด Z หรือกดปุ่มในเมนู)
+-- ฟังก์ชันแยก: ไล่เก็บศัตรูทีละตัวจนหมดในรอบเดียว (ไม่ลูปซ้ำรอบใหม่)
 local function triggerTpKillAllOnce()
 	if tpKillAllRunning then
 		return
@@ -425,6 +424,7 @@ local function triggerTpKillAllOnce()
 		local returnCFrame = myRoot and myRoot.CFrame or nil
 		local stepDelay = math.clamp(1 / math.max(fireRate, 1), 0.025, 0.14)
 
+		-- เก็บรายชื่อเป้าหมายที่ยังมีชีวิต ณ ตอนกดรอบนี้
 		local queue = {}
 		for _, p in ipairs(Players:GetPlayers()) do
 			local head = isValidTargetPlayer(p, math.huge, true)
@@ -443,7 +443,7 @@ local function triggerTpKillAllOnce()
 				if not head or not enemyHum or enemyHum.Health <= 0 then
 					break
 				end
-				if (os.clock() - startWait) > 2.2 then
+				if (os.clock() - startWait) > 1.8 then
 					break
 				end
 
@@ -520,8 +520,8 @@ openCorner.Parent = openBtn
 -- กรอบหน้าต่างหลัก
 local mainFrame = Instance.new("Frame")
 mainFrame.Name = "MainFrame"
-mainFrame.Size = UDim2.new(0, 500, 0, 340)
-mainFrame.Position = UDim2.new(0.5, -250, 0.5, -170)
+mainFrame.Size = UDim2.new(0, 470, 0, 325)
+mainFrame.Position = UDim2.new(0.5, -235, 0.5, -162)
 mainFrame.BackgroundColor3 = Color3.fromRGB(20, 22, 28)
 mainFrame.BorderSizePixel = 0
 mainFrame.Active = true
@@ -590,14 +590,12 @@ UIS.InputBegan:Connect(function(input, processed)
 		end
 	elseif input.KeyCode == Enum.KeyCode.L and keyLTpLoop then
 		toggleAutoTpLoop(not tpKillActive)
-	elseif input.KeyCode == Enum.KeyCode.Z and keyZKillOnce then
-		triggerTpKillAllOnce()
 	end
 end)
 
 -- แถบแท็บซ้าย
 local tabList = Instance.new("Frame")
-tabList.Size = UDim2.new(0, 120, 1, -48)
+tabList.Size = UDim2.new(0, 115, 1, -46)
 tabList.Position = UDim2.new(0, 8, 0, 42)
 tabList.BackgroundColor3 = Color3.fromRGB(25, 28, 36)
 tabList.BorderSizePixel = 0
@@ -609,7 +607,6 @@ tabCorner.Parent = tabList
 
 local tabLayout = Instance.new("UIListLayout")
 tabLayout.Padding = UDim.new(0, 6)
-tabLayout.SortOrder = Enum.SortOrder.LayoutOrder
 tabLayout.Parent = tabList
 
 local tabPad = Instance.new("UIPadding")
@@ -620,8 +617,8 @@ tabPad.Parent = tabList
 
 -- พื้นที่เนื้อหาขวา
 local contentHolder = Instance.new("Frame")
-contentHolder.Size = UDim2.new(1, -140, 1, -48)
-contentHolder.Position = UDim2.new(0, 134, 0, 42)
+contentHolder.Size = UDim2.new(1, -135, 1, -46)
+contentHolder.Position = UDim2.new(0, 129, 0, 42)
 contentHolder.BackgroundColor3 = Color3.fromRGB(25, 28, 36)
 contentHolder.BorderSizePixel = 0
 contentHolder.Parent = mainFrame
@@ -632,31 +629,21 @@ contentCorner.Parent = contentHolder
 
 local pages = {}
 local tabButtons = {}
-local tabOrderCounter = 0
-
-local function syncCanvasSize(page, layout)
-	task.defer(function()
-		if page and page.Parent and layout then
-			page.CanvasSize = UDim2.new(0, 0, 0, layout.AbsoluteContentSize.Y + 24)
-		end
-	end)
-end
 
 local function createPage(name)
-	tabOrderCounter += 1
 	local page = Instance.new("ScrollingFrame")
 	page.Name = name .. "Page"
 	page.Size = UDim2.new(1, 0, 1, 0)
 	page.BackgroundTransparency = 1
 	page.BorderSizePixel = 0
-	page.ScrollBarThickness = 5
-	page.CanvasSize = UDim2.new(0, 0, 0, 500)
+	page.ScrollBarThickness = 4
+	page.CanvasSize = UDim2.new(0, 0, 0, 0)
+	page.AutomaticCanvasSize = Enum.AutomaticSize.Y
 	page.Visible = false
 	page.Parent = contentHolder
 
 	local layout = Instance.new("UIListLayout")
 	layout.Padding = UDim.new(0, 8)
-	layout.SortOrder = Enum.SortOrder.LayoutOrder
 	layout.Parent = page
 
 	local pad = Instance.new("UIPadding")
@@ -666,14 +653,9 @@ local function createPage(name)
 	pad.PaddingBottom = UDim.new(0, 10)
 	pad.Parent = page
 
-	layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
-		syncCanvasSize(page, layout)
-	end)
-
-	pages[name] = { frame = page, layout = layout }
+	pages[name] = page
 
 	local btn = Instance.new("TextButton")
-	btn.LayoutOrder = tabOrderCounter
 	btn.Size = UDim2.new(1, 0, 0, 32)
 	btn.BackgroundColor3 = Color3.fromRGB(35, 39, 50)
 	btn.TextColor3 = Color3.fromRGB(220, 225, 235)
@@ -690,16 +672,12 @@ local function createPage(name)
 	tabButtons[name] = btn
 
 	btn.MouseButton1Click:Connect(function()
-		for pName, pData in pairs(pages) do
-			local active = (pName == name)
-			pData.frame.Visible = active
-			if active then
-				syncCanvasSize(pData.frame, pData.layout)
-			end
-			tabButtons[pName].BackgroundColor3 = active
+		for pName, pFrame in pairs(pages) do
+			pFrame.Visible = (pName == name)
+			tabButtons[pName].BackgroundColor3 = (pName == name)
 				and Color3.fromRGB(0, 175, 120)
 				or Color3.fromRGB(35, 39, 50)
-			tabButtons[pName].TextColor3 = active
+			tabButtons[pName].TextColor3 = (pName == name)
 				and Color3.fromRGB(15, 20, 18)
 				or Color3.fromRGB(220, 225, 235)
 		end
@@ -708,16 +686,9 @@ local function createPage(name)
 	return page
 end
 
-local function nextOrder(parent)
-	local idx = (parent:GetAttribute("ItemOrder") or 0) + 1
-	parent:SetAttribute("ItemOrder", idx)
-	return idx
-end
-
 local function addToggle(parent, text, defaultVal, callback)
 	local state = defaultVal
 	local btn = Instance.new("TextButton")
-	btn.LayoutOrder = nextOrder(parent)
 	btn.Size = UDim2.new(1, 0, 0, 34)
 	btn.BackgroundColor3 = state and Color3.fromRGB(34, 120, 86) or Color3.fromRGB(40, 44, 56)
 	btn.TextColor3 = Color3.fromRGB(255, 255, 255)
@@ -746,7 +717,6 @@ end
 
 local function addActionButton(parent, text, bgColor, callback)
 	local btn = Instance.new("TextButton")
-	btn.LayoutOrder = nextOrder(parent)
 	btn.Size = UDim2.new(1, 0, 0, 34)
 	btn.BackgroundColor3 = bgColor or Color3.fromRGB(52, 92, 165)
 	btn.TextColor3 = Color3.fromRGB(255, 255, 255)
@@ -767,7 +737,6 @@ end
 local function addStepControl(parent, labelText, initialVal, stepVal, minVal, maxVal, callback)
 	local currentVal = initialVal
 	local row = Instance.new("Frame")
-	row.LayoutOrder = nextOrder(parent)
 	row.Size = UDim2.new(1, 0, 0, 34)
 	row.BackgroundColor3 = Color3.fromRGB(40, 44, 56)
 	row.BorderSizePixel = 0
@@ -832,20 +801,18 @@ local settingsPage = createPage("Settings")
 
 -- เปิดหน้า Main เป็นค่าเริ่มต้น
 mainPage.Visible = true
-syncCanvasSize(pages["Main"].frame, pages["Main"].layout)
 tabButtons["Main"].BackgroundColor3 = Color3.fromRGB(0, 175, 120)
 tabButtons["Main"].TextColor3 = Color3.fromRGB(15, 20, 18)
 
 -- เนื้อหาแท็บ Main
 local infoBox = Instance.new("TextLabel")
-infoBox.LayoutOrder = nextOrder(mainPage)
-infoBox.Size = UDim2.new(1, 0, 0, 104)
+infoBox.Size = UDim2.new(1, 0, 0, 92)
 infoBox.BackgroundColor3 = Color3.fromRGB(33, 37, 48)
 infoBox.TextColor3 = Color3.fromRGB(215, 225, 235)
 infoBox.Font = Enum.Font.Gotham
 infoBox.TextSize = 12
 infoBox.TextWrapped = true
-infoBox.Text = "SECRET HUB v2.8\n- กด Z: Kill All 1 รอบ (ไม่ลูปซ้ำ) | กด X: วาร์ปหลังศัตรู\n- Aimlock & Auto Fire: กดเปิด/ปิดเองในแท็บ Combat\n- TP Burst Shots: 10 | กด RightShift ซ่อน/เปิดเมนู"
+infoBox.Text = "SECRET HUB v2.4\n- กด X: วาร์ปหลังศัตรู + ยิงรัว | กด L: สลับ TP Kill Loop\n- TP Kill All: กด 1 ครั้งไล่เก็บทีละตัวจนหมดรอบ\n- WalkSpeed: 1 - 100 | FOV: 1 - 1000"
 infoBox.Parent = mainPage
 
 local infoCorner = Instance.new("UICorner")
@@ -865,23 +832,20 @@ end)
 addToggle(combatPage, "Auto Fire (Head)", autoFireInFOV, function(v)
 	autoFireInFOV = v
 end)
-addToggle(combatPage, "Key [Z] Kill All (1 Round)", keyZKillOnce, function(v)
-	keyZKillOnce = v
-end)
 addToggle(combatPage, "Key [X] TP Behind Enemy", keyXTpBehind, function(v)
 	keyXTpBehind = v
 end)
 addToggle(combatPage, "Key [L] TP Kill Loop", keyLTpLoop, function(v)
 	keyLTpLoop = v
 end)
-addActionButton(combatPage, "Kill All 1 Round Now [Z]", Color3.fromRGB(145, 52, 130), function()
-	triggerTpKillAllOnce()
-end)
 addActionButton(combatPage, "TP Behind Enemy Now [X]", Color3.fromRGB(185, 70, 55), function()
 	local targetPlayer, targetHead = findNearestEnemyForTP()
 	if targetPlayer and targetHead then
 		teleportBehindAndFire(targetPlayer, targetHead)
 	end
+end)
+addActionButton(combatPage, "TP Kill All (Once / No Loop)", Color3.fromRGB(145, 52, 130), function()
+	triggerTpKillAllOnce()
 end)
 local _, setTpLoopBtnVisual = addToggle(combatPage, "Auto TP Kill Loop [L]", tpKillActive, function(v)
 	toggleAutoTpLoop(v)
@@ -891,7 +855,7 @@ updateTpLoopButtonVisual = setTpLoopBtnVisual
 addStepControl(combatPage, "TP Back Dist (x0.5)", math.floor(tpBackDistance * 2), 1, 4, 16, function(v)
 	tpBackDistance = v * 0.5
 end)
-addStepControl(combatPage, "TP Burst Shots", tpBurstShots, 1, 1, 15, function(v)
+addStepControl(combatPage, "TP Burst Shots", tpBurstShots, 1, 1, 10, function(v)
 	tpBurstShots = v
 end)
 addToggle(combatPage, "Mouse Assist", mouseAssist, function(v)
@@ -999,7 +963,6 @@ end)
 
 -- เนื้อหาแท็บ Settings
 local resetBtn = Instance.new("TextButton")
-resetBtn.LayoutOrder = nextOrder(settingsPage)
 resetBtn.Size = UDim2.new(1, 0, 0, 34)
 resetBtn.BackgroundColor3 = Color3.fromRGB(165, 55, 65)
 resetBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
