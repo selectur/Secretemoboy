@@ -29,7 +29,7 @@ local mouseAssist = false
 local aimTolerance = 120
 
 local autoFireInFOV = true
-local holdFireMode = false
+local holdFireMode = true -- กดยิงค้างต่อเนื่องอัตโนมัติเมื่อเป้าเข้าเงื่อนไข
 local fireRate = 25
 local lastShotTime = 0
 local lastShotClock = 0
@@ -464,19 +464,20 @@ local function findSelectedOrNearestEnemyForTP()
 end
 
 local function setHoldFireState(active)
-	if active == isHoldingMouse then
-		return
-	end
-	isHoldingMouse = active
-
-	if type(mouse1press) == "function" and type(mouse1release) == "function" then
-		pcall(function()
-			if active then
+	if active then
+		if type(mouse1press) == "function" then
+			pcall(function()
 				mouse1press()
-			else
+			end)
+		end
+		isHoldingMouse = true
+	else
+		if isHoldingMouse and type(mouse1release) == "function" then
+			pcall(function()
 				mouse1release()
-			end
-		end)
+			end)
+		end
+		isHoldingMouse = false
 	end
 end
 
@@ -493,14 +494,16 @@ local function triggerShotNow()
 
 	if holdFireMode then
 		setHoldFireState(true)
-	elseif type(mouse1press) == "function" and type(mouse1release) == "function" then
+	end
+
+	if type(mouse1click) == "function" then
+		pcall(function()
+			mouse1click()
+		end)
+	elseif not holdFireMode and type(mouse1press) == "function" and type(mouse1release) == "function" then
 		pcall(function()
 			mouse1press()
 			mouse1release()
-		end)
-	elseif type(mouse1click) == "function" then
-		pcall(function()
-			mouse1click()
 		end)
 	end
 end
@@ -735,7 +738,7 @@ subTitleLabel.TextXAlignment = Enum.TextXAlignment.Left
 subTitleLabel.TextColor3 = THEME.textMuted
 subTitleLabel.Font = Enum.Font.GothamMedium
 subTitleLabel.TextSize = 11
-subTitleLabel.Text = "v2.6  •  [K] TP Behind  |  [L] Kill Loop 1 รอบ"
+subTitleLabel.Text = "v2.7  •  [K] TP Behind  |  [L] Kill Loop 1 รอบ"
 subTitleLabel.Parent = topBar
 
 local closeBtn = Instance.new("TextButton")
@@ -1021,7 +1024,7 @@ infoBox.Font = Enum.Font.Gotham
 infoBox.TextSize = 12
 infoBox.TextWrapped = true
 infoBox.TextXAlignment = Enum.TextXAlignment.Left
-infoBox.Text = "  • [K] TP หลังผู้เล่นที่เลือก/ใกล้สุด   |   [L] Kill Loop 1 รอบแล้วกลับจุดเดิม\n  • เลือกชื่อผู้เล่นสำหรับ TP ได้ในแท็บ Combat\n  • Smoothness เริ่มต้น 0  |  WalkSpeed 1 - 100\n  • กด RightShift เพื่อซ่อน/เปิดเมนู"
+infoBox.Text = "  • [K] TP หลังผู้เล่นที่เลือก/ใกล้สุด   |   [L] Kill Loop 1 รอบแล้วกลับจุดเดิม\n  • ยิงต่อเนื่องอัตโนมัติตาม Fire Rate ไม่ต้องกดยิงเอง\n  • Smoothness เริ่มต้น 0  |  WalkSpeed 1 - 100\n  • กด RightShift เพื่อซ่อน/เปิดเมนู"
 infoBox.Parent = mainPage
 
 local infoCorner = Instance.new("UICorner")
@@ -1452,13 +1455,16 @@ RunService.RenderStepped:Connect(function()
 	end
 
 	if shouldFire and fireRate > 0 then
+		if holdFireMode then
+			setHoldFireState(true)
+		end
 		local interval = 1 / fireRate
 		local now = os.clock()
 		if (now - lastShotTime) >= interval then
 			lastShotTime = now
 			triggerShotNow()
 		end
-	elseif isHoldingMouse then
+	else
 		setHoldFireState(false)
 	end
 
