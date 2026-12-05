@@ -17,6 +17,7 @@ local mouse = player:GetMouse()
 
 -- สถานะฟีเจอร์
 local aimLock = false
+local aimTargetMode = "Head" -- "Head", "Neck", "Body"
 local wallCheck = true
 local teamCheck = true
 local smoothness = 0.12
@@ -170,18 +171,67 @@ local function resetCharacterCollisions(character, state)
 	end
 end
 
-local function isTargetVisible(targetCharacter, targetHead)
+-- คืนค่าตำแหน่งจุดเล็ง (Position) และชิ้นส่วนอ้างอิง (BasePart) ตามโหมด Head / Neck / Body
+local function getTargetAimPoint(character, mode)
+	if not character then
+		return nil, nil
+	end
+
+	local head = character:FindFirstChild("Head")
+	local root = character:FindFirstChild("HumanoidRootPart")
+	local upperTorso = character:FindFirstChild("UpperTorso")
+	local torso = character:FindFirstChild("Torso")
+	local bodyPart = upperTorso or torso or root
+	local refPart = head or bodyPart
+
+	if not refPart then
+		return nil, nil
+	end
+
+	if mode == "Neck" then
+		local neckJoint = head and head:FindFirstChild("Neck")
+		if neckJoint and neckJoint:IsA("Motor6D") and neckJoint.Part0 then
+			local neckPos = neckJoint.Part0.CFrame:PointToWorldSpace(neckJoint.C0.Position)
+			return neckPos, neckJoint.Part0
+		end
+		if head and bodyPart then
+			local neckPos = head.Position:Lerp(bodyPart.Position, 0.45)
+			return neckPos, head
+		end
+		if head then
+			return head.Position - Vector3.new(0, head.Size.Y * 0.55, 0), head
+		end
+		return bodyPart.Position + Vector3.new(0, (bodyPart.Size.Y * 0.45), 0), bodyPart
+	elseif mode == "Body" then
+		if upperTorso and upperTorso:IsA("BasePart") then
+			return upperTorso.Position, upperTorso
+		end
+		if torso and torso:IsA("BasePart") then
+			return torso.Position, torso
+		end
+		if root and root:IsA("BasePart") then
+			return root.Position, root
+		end
+	end
+
+	if head and head:IsA("BasePart") then
+		return head.Position, head
+	end
+	return bodyPart.Position, bodyPart
+end
+
+local function isTargetVisible(targetCharacter, aimPos, refPart)
 	if not wallCheck then
 		return true
 	end
 
 	local camera = workspace.CurrentCamera
-	if not camera or not targetCharacter or not targetHead then
+	if not camera or not targetCharacter or not aimPos then
 		return false
 	end
 
 	local origin = camera.CFrame.Position
-	local direction = targetHead.Position - origin
+	local direction = aimPos - origin
 
 	local rayParams = RaycastParams.new()
 	rayParams.FilterType = Enum.RaycastFilterType.Exclude
@@ -198,7 +248,7 @@ local function isTargetVisible(targetCharacter, targetHead)
 		return true
 	end
 
-	if result.Instance:IsDescendantOf(targetCharacter) then
+	if result.Instance:IsDescendantOf(targetCharacter) or (refPart and result.Instance == refPart) then
 		return true
 	end
 
@@ -216,103 +266,111 @@ end
 
 local function isValidTargetPlayer(targetPlayer, maxRadius, ignoreFovAndWall)
 	if not targetPlayer or targetPlayer == player then
-		return nil, math.huge
+		return nil, nil, math.huge
 	end
 	if teamCheck and isSameTeam(targetPlayer) then
-		return nil, math.huge
+		return nil, nil, math.huge
 	end
 
 	local character = targetPlayer.Character
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-	local head = character and character:FindFirstChild("Head")
 	local root = character and character:FindFirstChild("HumanoidRootPart")
 
-	if not character or not humanoid or humanoid.Health <= 0 or not head or not head:IsA("BasePart") or not root then
-		return nil, math.huge
+	if not character or not humanoid or humanoid.Health <= 0 or not root then
+		return nil, nil, math.huge
 	end
 
 	if character:FindFirstChildOfClass("ForceField") then
-		return nil, math.huge
+		return nil, nil, math.huge
+	end
+
+	local aimPos, refPart = getTargetAimPoint(character, aimTargetMode)
+	if not aimPos then
+		return nil, nil, math.huge
 	end
 
 	local myRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
 	if ignoreFovAndWall then
 		local dist3D = myRoot and (root.Position - myRoot.Position).Magnitude or 0
-		return head, dist3D
+		return aimPos, refPart, dist3D
 	end
 
 	local camera = workspace.CurrentCamera
 	if not camera then
-		return nil, math.huge
+		return nil, nil, math.huge
 	end
 
 	local center = Vector2.new(camera.ViewportSize.X / 2, camera.ViewportSize.Y / 2)
-	local screenPos, onScreen = camera:WorldToViewportPoint(head.Position)
+	local screenPos, onScreen = camera:WorldToViewportPoint(aimPos)
 	if not onScreen or screenPos.Z <= 0 then
-		return nil, math.huge
+		return nil, nil, math.huge
 	end
 
 	local distFromCenter = (Vector2.new(screenPos.X, screenPos.Y) - center).Magnitude
 	if distFromCenter > maxRadius then
-		return nil, math.huge
+		return nil, nil, math.huge
 	end
 
-	if not isTargetVisible(character, head) then
-		return nil, math.huge
+	if not isTargetVisible(character, aimPos, refPart) then
+		return nil, nil, math.huge
 	end
 
-	return head, distFromCenter
+	return aimPos, refPart, distFromCenter
 end
 
-local function resolveTargetHead()
+local function resolveTargetPoint()
 	if currentLockedPlayer then
-		local stickyHead = isValidTargetPlayer(currentLockedPlayer, fovSize * 1.35, false)
-		if stickyHead then
-			return stickyHead
+		local stickyPos, stickyPart = isValidTargetPlayer(currentLockedPlayer, fovSize * 1.35, false)
+		if stickyPos then
+			return stickyPos, stickyPart
 		else
 			currentLockedPlayer = nil
 		end
 	end
 
 	local bestPlayer = nil
-	local bestHead = nil
+	local bestPos = nil
+	local bestPart = nil
 	local shortestDist = fovSize
 
 	for _, targetPlayer in ipairs(Players:GetPlayers()) do
-		local head, dist = isValidTargetPlayer(targetPlayer, shortestDist, false)
-		if head and dist < shortestDist then
+		local aimPos, refPart, dist = isValidTargetPlayer(targetPlayer, shortestDist, false)
+		if aimPos and dist < shortestDist then
 			shortestDist = dist
-			bestHead = head
+			bestPos = aimPos
+			bestPart = refPart
 			bestPlayer = targetPlayer
 		end
 	end
 
 	currentLockedPlayer = bestPlayer
-	return bestHead
+	return bestPos, bestPart
 end
 
 local function findNearestEnemyForTP()
 	if currentLockedPlayer then
-		local lockedHead = isValidTargetPlayer(currentLockedPlayer, math.huge, true)
-		if lockedHead then
-			return currentLockedPlayer, lockedHead
+		local lockedPos, lockedPart = isValidTargetPlayer(currentLockedPlayer, math.huge, true)
+		if lockedPos then
+			return currentLockedPlayer, lockedPos, lockedPart
 		end
 	end
 
 	local nearestPlayer = nil
-	local nearestHead = nil
+	local nearestPos = nil
+	local nearestPart = nil
 	local nearestDist = math.huge
 
 	for _, targetPlayer in ipairs(Players:GetPlayers()) do
-		local head, dist = isValidTargetPlayer(targetPlayer, math.huge, true)
-		if head and dist < nearestDist then
+		local aimPos, refPart, dist = isValidTargetPlayer(targetPlayer, math.huge, true)
+		if aimPos and dist < nearestDist then
 			nearestDist = dist
-			nearestHead = head
+			nearestPos = aimPos
+			nearestPart = refPart
 			nearestPlayer = targetPlayer
 		end
 	end
 
-	return nearestPlayer, nearestHead
+	return nearestPlayer, nearestPos, nearestPart
 end
 
 local function setHoldFireState(active)
@@ -363,30 +421,30 @@ local function triggerShotNow()
 	isFiring = false
 end
 
-local function positionBehindAndAim(targetPlayer, targetHead)
+local function positionBehindAndAim(targetPlayer, aimPos)
 	local myRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
 	local enemyRoot = targetPlayer and targetPlayer.Character and targetPlayer.Character:FindFirstChild("HumanoidRootPart")
-	if not myRoot or not enemyRoot or not targetHead then
+	if not myRoot or not enemyRoot or not aimPos then
 		return false
 	end
 
 	pcall(function()
 		local backOffset = -enemyRoot.CFrame.LookVector * tpBackDistance
 		local destPos = enemyRoot.Position + backOffset + Vector3.new(0, 0.35, 0)
-		myRoot.CFrame = CFrame.lookAt(destPos, targetHead.Position)
+		myRoot.CFrame = CFrame.lookAt(destPos, aimPos)
 		myRoot.AssemblyLinearVelocity = Vector3.zero
 
 		local camera = workspace.CurrentCamera
 		if camera then
-			camera.CFrame = CFrame.lookAt(camera.CFrame.Position, targetHead.Position)
+			camera.CFrame = CFrame.lookAt(camera.CFrame.Position, aimPos)
 		end
 	end)
 	return true
 end
 
-local function teleportBehindAndFire(targetPlayer, targetHead)
+local function teleportBehindAndFire(targetPlayer, aimPos)
 	local enemyHum = targetPlayer and targetPlayer.Character and targetPlayer.Character:FindFirstChildOfClass("Humanoid")
-	if not enemyHum or not targetHead then
+	if not enemyHum or not aimPos then
 		return
 	end
 
@@ -398,7 +456,8 @@ local function teleportBehindAndFire(targetPlayer, targetHead)
 			if not enemyHum or enemyHum.Health <= 0 then
 				break
 			end
-			if not positionBehindAndAim(targetPlayer, targetHead) then
+			local curAimPos = select(1, getTargetAimPoint(targetPlayer.Character, aimTargetMode)) or aimPos
+			if not positionBehindAndAim(targetPlayer, curAimPos) then
 				break
 			end
 			triggerShotNow()
@@ -425,8 +484,8 @@ local function triggerTpKillAllOnce()
 		-- เก็บรายชื่อเป้าหมายที่ยังมีชีวิต ณ ตอนกดรอบนี้
 		local queue = {}
 		for _, p in ipairs(Players:GetPlayers()) do
-			local head = isValidTargetPlayer(p, math.huge, true)
-			if head then
+			local aimPos = isValidTargetPlayer(p, math.huge, true)
+			if aimPos then
 				table.insert(queue, p)
 			end
 		end
@@ -436,16 +495,16 @@ local function triggerTpKillAllOnce()
 
 			local startWait = os.clock()
 			while true do
-				local head = isValidTargetPlayer(targetPlayer, math.huge, true)
+				local aimPos = isValidTargetPlayer(targetPlayer, math.huge, true)
 				local enemyHum = targetPlayer.Character and targetPlayer.Character:FindFirstChildOfClass("Humanoid")
-				if not head or not enemyHum or enemyHum.Health <= 0 then
+				if not aimPos or not enemyHum or enemyHum.Health <= 0 then
 					break
 				end
 				if (os.clock() - startWait) > 1.8 then
 					break
 				end
 
-				if not positionBehindAndAim(targetPlayer, head) then
+				if not positionBehindAndAim(targetPlayer, aimPos) then
 					break
 				end
 				triggerShotNow()
@@ -588,9 +647,9 @@ UIS.InputBegan:Connect(function(input, processed)
 	if input.KeyCode == Enum.KeyCode.RightShift then
 		mainFrame.Visible = not mainFrame.Visible
 	elseif input.KeyCode == Enum.KeyCode.K and keyKTpBehind then
-		local targetPlayer, targetHead = findNearestEnemyForTP()
-		if targetPlayer and targetHead then
-			teleportBehindAndFire(targetPlayer, targetHead)
+		local targetPlayer, aimPos = findNearestEnemyForTP()
+		if targetPlayer and aimPos then
+			teleportBehindAndFire(targetPlayer, aimPos)
 		end
 	elseif input.KeyCode == Enum.KeyCode.L and keyLTpLoop then
 		toggleAutoTpLoop(not tpKillActive)
@@ -816,7 +875,7 @@ infoBox.TextColor3 = Color3.fromRGB(215, 225, 235)
 infoBox.Font = Enum.Font.Gotham
 infoBox.TextSize = 12
 infoBox.TextWrapped = true
-infoBox.Text = "SECRET HUB v2.4\n- กด K: วาร์ปหลังศัตรู + ยิงรัว | กด L: สลับ TP Kill Loop\n- TP Kill All: กด 1 ครั้งไล่เก็บทีละตัวจนหมดรอบ\n- WalkSpeed: 1 - 100 | FOV: 1 - 1000"
+infoBox.Text = "SECRET HUB v2.4\n- กด K: วาร์ปหลังศัตรู + ยิงรัว | กด L: สลับ TP Kill Loop\n- เลือกจุดล็อคได้: Head / Neck / Body\n- WalkSpeed: 1 - 100 | FOV: 1 - 1000"
 infoBox.Parent = mainPage
 
 local infoCorner = Instance.new("UICorner")
@@ -824,16 +883,28 @@ infoCorner.CornerRadius = UDim.new(0, 6)
 infoCorner.Parent = infoBox
 
 -- เนื้อหาแท็บ Combat
-addToggle(combatPage, "Aimlock (Head)", aimLock, function(v)
+addToggle(combatPage, "Aimlock", aimLock, function(v)
 	aimLock = v
 	if not v then
 		currentLockedPlayer = nil
 	end
 end)
+
+local aimModes = { "Head", "Neck", "Body" }
+local aimModeIndex = 1
+addActionButton(combatPage, "Lock Target: " .. aimTargetMode, Color3.fromRGB(48, 118, 148), function(btn)
+	aimModeIndex = (aimModeIndex % #aimModes) + 1
+	aimTargetMode = aimModes[aimModeIndex]
+	currentLockedPlayer = nil
+	if btn and btn:IsA("TextButton") then
+		btn.Text = "Lock Target: " .. aimTargetMode
+	end
+end)
+
 addToggle(combatPage, "Wall Check", wallCheck, function(v)
 	wallCheck = v
 end)
-addToggle(combatPage, "Auto Fire (Head)", autoFireInFOV, function(v)
+addToggle(combatPage, "Auto Fire", autoFireInFOV, function(v)
 	autoFireInFOV = v
 	if not v then
 		setHoldFireState(false)
@@ -852,9 +923,9 @@ addToggle(combatPage, "Key [L] TP Kill Loop", keyLTpLoop, function(v)
 	keyLTpLoop = v
 end)
 addActionButton(combatPage, "TP Behind Enemy Now [K]", Color3.fromRGB(185, 70, 55), function()
-	local targetPlayer, targetHead = findNearestEnemyForTP()
-	if targetPlayer and targetHead then
-		teleportBehindAndFire(targetPlayer, targetHead)
+	local targetPlayer, aimPos = findNearestEnemyForTP()
+	if targetPlayer and aimPos then
+		teleportBehindAndFire(targetPlayer, aimPos)
 	end
 end)
 addActionButton(combatPage, "TP Kill All (Once / No Loop)", Color3.fromRGB(145, 52, 130), function()
@@ -1023,25 +1094,25 @@ RunService.RenderStepped:Connect(function()
 		local now = os.clock()
 		if (now - lastTpTime) >= tpKillDelay then
 			lastTpTime = now
-			local targetPlayer, targetHead = findNearestEnemyForTP()
-			if targetPlayer and targetHead then
-				teleportBehindAndFire(targetPlayer, targetHead)
+			local targetPlayer, aimPos = findNearestEnemyForTP()
+			if targetPlayer and aimPos then
+				teleportBehindAndFire(targetPlayer, aimPos)
 			end
 		end
 	end
 
-	local targetHead = (aimLock or autoFireInFOV) and resolveTargetHead() or nil
-	local headScreenPos, onScreen
+	local aimPos = (aimLock or autoFireInFOV) and resolveTargetPoint() or nil
+	local targetScreenPos, onScreen
 
-	if targetHead then
-		headScreenPos, onScreen = camera:WorldToViewportPoint(targetHead.Position)
+	if aimPos then
+		targetScreenPos, onScreen = camera:WorldToViewportPoint(aimPos)
 	end
 
-	if aimLock and targetHead and onScreen and headScreenPos and headScreenPos.Z > 0 then
+	if aimLock and aimPos and onScreen and targetScreenPos and targetScreenPos.Z > 0 then
 		pcall(function()
 			camera.CameraType = Enum.CameraType.Custom
 		end)
-		local targetCFrame = CFrame.lookAt(camera.CFrame.Position, targetHead.Position)
+		local targetCFrame = CFrame.lookAt(camera.CFrame.Position, aimPos)
 		if smoothness <= 0 then
 			camera.CFrame = targetCFrame
 		else
@@ -1051,8 +1122,8 @@ RunService.RenderStepped:Connect(function()
 	end
 
 	local shouldFire = false
-	if autoFireInFOV and targetHead and onScreen and headScreenPos and headScreenPos.Z > 0 then
-		local aimError = (Vector2.new(headScreenPos.X, headScreenPos.Y) - center).Magnitude
+	if autoFireInFOV and aimPos and onScreen and targetScreenPos and targetScreenPos.Z > 0 then
+		local aimError = (Vector2.new(targetScreenPos.X, targetScreenPos.Y) - center).Magnitude
 		if aimError <= aimTolerance then
 			shouldFire = true
 		end
