@@ -15,24 +15,23 @@ local CoreGui = game:GetService("CoreGui")
 local player = Players.LocalPlayer
 local mouse = player:GetMouse()
 
--- สถานะฟีเจอร์ (Aimlock & Auto Fire เริ่มต้นเป็น OFF กดเปิด/ปิดเองได้อิสระ)
+-- สถานะฟีเจอร์
 local aimLock = false
 local wallCheck = true
 local teamCheck = true
 local smoothness = 0.05
 local mouseAssist = true
-local aimTolerance = 22
+local aimTolerance = 10
 
 local autoFireInFOV = false
-local fireRate = 25
+local fireRate = 16
 local lastShotTime = 0
 local isFiring = false
 
-local keyXTpBehind = true
+local keyPTpOnce = true
 local keyLTpLoop = true
-local keyZKillOnce = true
 local tpBackDistance = 3.2
-local tpBurstShots = 10
+local tpBurstShots = 4
 local tpKillActive = false
 local tpKillAllRunning = false
 local tpKillDelay = 0.18
@@ -46,22 +45,9 @@ local espCharacter = false
 local espName = false
 local espTeamCheck = true
 
-local invisibleEnabled = false
-local wasInvisible = false
-local savedPartTransparency = {}
-
-local thirdPersonEnabled = false
-local wasThirdPerson = false
-local savedCameraMode = nil
-local savedMinZoom = nil
-local savedMaxZoom = nil
-
 local godModeEnabled = false
 local speedEnabled = false
 local walkSpeedValue = 28
-
-local spin360Enabled = false
-local spinSpeed = 18
 
 local flying = false
 local noclip = false
@@ -182,76 +168,6 @@ local function resetCharacterCollisions(character, state)
 	end
 end
 
-local function applyCharacterVisibility(character, hide)
-	if not character then
-		return
-	end
-	if hide then
-		for _, obj in ipairs(character:GetDescendants()) do
-			if obj:IsA("BasePart") and obj.Name ~= "HumanoidRootPart" then
-				if savedPartTransparency[obj] == nil then
-					savedPartTransparency[obj] = obj.Transparency
-				end
-				pcall(function()
-					obj.Transparency = 1
-					obj.LocalTransparencyModifier = 1
-				end)
-			elseif obj:IsA("Decal") then
-				if savedPartTransparency[obj] == nil then
-					savedPartTransparency[obj] = obj.Transparency
-				end
-				pcall(function()
-					obj.Transparency = 1
-				end)
-			end
-		end
-	else
-		for obj, origTrans in pairs(savedPartTransparency) do
-			if obj and obj.Parent then
-				pcall(function()
-					obj.Transparency = origTrans
-					if obj:IsA("BasePart") then
-						obj.LocalTransparencyModifier = 0
-					end
-				end)
-			end
-		end
-		table.clear(savedPartTransparency)
-	end
-end
-
-local function applyThirdPersonView(enable)
-	pcall(function()
-		if enable then
-			if savedCameraMode == nil then
-				savedCameraMode = player.CameraMode
-			end
-			if savedMinZoom == nil then
-				savedMinZoom = player.CameraMinZoomDistance
-			end
-			if savedMaxZoom == nil then
-				savedMaxZoom = player.CameraMaxZoomDistance
-			end
-			player.CameraMode = Enum.CameraMode.Classic
-			player.CameraMinZoomDistance = 8
-			player.CameraMaxZoomDistance = 16
-		else
-			if savedCameraMode ~= nil then
-				player.CameraMode = savedCameraMode
-				savedCameraMode = nil
-			end
-			if savedMinZoom ~= nil then
-				player.CameraMinZoomDistance = savedMinZoom
-				savedMinZoom = nil
-			end
-			if savedMaxZoom ~= nil then
-				player.CameraMaxZoomDistance = savedMaxZoom
-				savedMaxZoom = nil
-			end
-		end
-	end)
-end
-
 local function isTargetVisible(targetCharacter, targetHead)
 	if not wallCheck then
 		return true
@@ -348,7 +264,7 @@ end
 
 local function resolveTargetHead()
 	if currentLockedPlayer then
-		local stickyHead = isValidTargetPlayer(currentLockedPlayer, fovSize * 1.15, false)
+		local stickyHead = isValidTargetPlayer(currentLockedPlayer, fovSize * 1.25, false)
 		if stickyHead then
 			return stickyHead
 		else
@@ -373,32 +289,8 @@ local function resolveTargetHead()
 	return bestHead
 end
 
-local function findNearestEnemyForTP()
-	if currentLockedPlayer then
-		local lockedHead = isValidTargetPlayer(currentLockedPlayer, math.huge, true)
-		if lockedHead then
-			return currentLockedPlayer, lockedHead
-		end
-	end
-
-	local nearestPlayer = nil
-	local nearestHead = nil
-	local nearestDist = math.huge
-
-	for _, targetPlayer in ipairs(Players:GetPlayers()) do
-		local head, dist = isValidTargetPlayer(targetPlayer, math.huge, true)
-		if head and dist < nearestDist then
-			nearestDist = dist
-			nearestHead = head
-			nearestPlayer = targetPlayer
-		end
-	end
-
-	return nearestPlayer, nearestHead
-end
-
 local function guideMouseToHead(targetHead, screenPos)
-	if not mouseAssist or not targetHead then
+	if not mouseAssist or not targetHead or not screenPos then
 		return
 	end
 
@@ -408,13 +300,14 @@ local function guideMouseToHead(targetHead, screenPos)
 		end
 	end)
 
-	if type(mousemoverel) == "function" and screenPos then
+	if type(mousemoverel) == "function" then
 		local camera = workspace.CurrentCamera
 		if camera then
 			local center = Vector2.new(camera.ViewportSize.X / 2, camera.ViewportSize.Y / 2)
-			local deltaX = (screenPos.X - center.X) * 0.55
-			local deltaY = (screenPos.Y - center.Y) * 0.55
-			if math.abs(deltaX) > 0.5 or math.abs(deltaY) > 0.5 then
+			local strength = math.clamp(1 - smoothness, 0.25, 1)
+			local deltaX = (screenPos.X - center.X) * strength
+			local deltaY = (screenPos.Y - center.Y) * strength
+			if math.abs(deltaX) > 0.4 or math.abs(deltaY) > 0.4 then
 				pcall(function()
 					mousemoverel(deltaX, deltaY)
 				end)
@@ -482,7 +375,7 @@ local function teleportBehindAndFire(targetPlayer, targetHead)
 	currentLockedPlayer = targetPlayer
 
 	task.spawn(function()
-		local stepDelay = math.clamp(1 / math.max(fireRate, 1), 0.02, 0.15)
+		local stepDelay = math.clamp(1 / math.max(fireRate, 1), 0.025, 0.15)
 		for _ = 1, tpBurstShots do
 			if not enemyHum or enemyHum.Health <= 0 then
 				break
@@ -496,8 +389,8 @@ local function teleportBehindAndFire(targetPlayer, targetHead)
 	end)
 end
 
--- ฟังก์ชันแยก: ไล่เก็บศัตรูทีละตัวจนหมดในรอบเดียว (กด Z หรือกดปุ่มในเมนู)
-local function triggerTpKillAllOnce()
+-- ไล่เก็บศัตรูทีละตัวจนหมดใน 1 รอบ แล้ววาร์ปกลับจุดเดิม (ไม่ลูปซ้ำรอบใหม่)
+local function triggerTpKillLoopOnce()
 	if tpKillAllRunning then
 		return
 	end
@@ -506,7 +399,7 @@ local function triggerTpKillAllOnce()
 	task.spawn(function()
 		local myRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
 		local returnCFrame = myRoot and myRoot.CFrame or nil
-		local stepDelay = math.clamp(1 / math.max(fireRate, 1), 0.02, 0.14)
+		local stepDelay = math.clamp(1 / math.max(fireRate, 1), 0.025, 0.14)
 
 		local queue = {}
 		for _, p in ipairs(Players:GetPlayers()) do
@@ -526,7 +419,7 @@ local function triggerTpKillAllOnce()
 				if not head or not enemyHum or enemyHum.Health <= 0 then
 					break
 				end
-				if (os.clock() - startWait) > 2.2 then
+				if (os.clock() - startWait) > 1.8 then
 					break
 				end
 
@@ -573,7 +466,7 @@ end
 local screenGui = Instance.new("ScreenGui")
 screenGui.Name = "SecretHubNativeUI"
 screenGui.ResetOnSpawn = false
-screenGui.IgnoreGuiInset = true
+screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 
 local parentOk = pcall(function()
 	screenGui.Parent = CoreGui
@@ -587,7 +480,7 @@ _G.SECRET_HUB_GUI = screenGui
 local openBtn = Instance.new("TextButton")
 openBtn.Name = "OpenToggleButton"
 openBtn.Size = UDim2.new(0, 110, 0, 34)
-openBtn.Position = UDim2.new(0, 14, 0, 140)
+openBtn.Position = UDim2.new(0, 14, 0, 120)
 openBtn.BackgroundColor3 = Color3.fromRGB(28, 30, 38)
 openBtn.TextColor3 = Color3.fromRGB(0, 255, 170)
 openBtn.Font = Enum.Font.GothamBold
@@ -596,16 +489,24 @@ openBtn.Text = "SECRET HUB"
 openBtn.BorderSizePixel = 0
 openBtn.Parent = screenGui
 
+local openCorner = Instance.new("UICorner")
+openCorner.CornerRadius = UDim.new(0, 8)
+openCorner.Parent = openBtn
+
 -- กรอบหน้าต่างหลัก
 local mainFrame = Instance.new("Frame")
 mainFrame.Name = "MainFrame"
-mainFrame.Size = UDim2.new(0, 520, 0, 360)
-mainFrame.Position = UDim2.new(0.5, -260, 0.5, -180)
+mainFrame.Size = UDim2.new(0, 470, 0, 325)
+mainFrame.Position = UDim2.new(0.5, -235, 0.5, -162)
 mainFrame.BackgroundColor3 = Color3.fromRGB(20, 22, 28)
 mainFrame.BorderSizePixel = 0
 mainFrame.Active = true
 mainFrame.Draggable = true
 mainFrame.Parent = screenGui
+
+local mainCorner = Instance.new("UICorner")
+mainCorner.CornerRadius = UDim.new(0, 10)
+mainCorner.Parent = mainFrame
 
 -- แถบหัวข้อ
 local topBar = Instance.new("Frame")
@@ -613,6 +514,10 @@ topBar.Size = UDim2.new(1, 0, 0, 38)
 topBar.BackgroundColor3 = Color3.fromRGB(28, 31, 40)
 topBar.BorderSizePixel = 0
 topBar.Parent = mainFrame
+
+local topCorner = Instance.new("UICorner")
+topCorner.CornerRadius = UDim.new(0, 10)
+topCorner.Parent = topBar
 
 local titleLabel = Instance.new("TextLabel")
 titleLabel.Size = UDim2.new(1, -80, 1, 0)
@@ -636,6 +541,10 @@ closeBtn.Text = "X"
 closeBtn.BorderSizePixel = 0
 closeBtn.Parent = topBar
 
+local closeCorner = Instance.new("UICorner")
+closeCorner.CornerRadius = UDim.new(0, 6)
+closeCorner.Parent = closeBtn
+
 closeBtn.MouseButton1Click:Connect(function()
 	mainFrame.Visible = false
 end)
@@ -650,54 +559,77 @@ UIS.InputBegan:Connect(function(input, processed)
 	end
 	if input.KeyCode == Enum.KeyCode.RightShift then
 		mainFrame.Visible = not mainFrame.Visible
-	elseif input.KeyCode == Enum.KeyCode.X and keyXTpBehind then
-		local targetPlayer, targetHead = findNearestEnemyForTP()
-		if targetPlayer and targetHead then
-			teleportBehindAndFire(targetPlayer, targetHead)
-		end
+	elseif input.KeyCode == Enum.KeyCode.P and keyPTpOnce then
+		triggerTpKillLoopOnce()
 	elseif input.KeyCode == Enum.KeyCode.L and keyLTpLoop then
 		toggleAutoTpLoop(not tpKillActive)
-	elseif input.KeyCode == Enum.KeyCode.Z and keyZKillOnce then
-		triggerTpKillAllOnce()
 	end
 end)
 
 -- แถบแท็บซ้าย
 local tabList = Instance.new("Frame")
-tabList.Size = UDim2.new(0, 122, 1, -46)
+tabList.Size = UDim2.new(0, 115, 1, -46)
 tabList.Position = UDim2.new(0, 8, 0, 42)
 tabList.BackgroundColor3 = Color3.fromRGB(25, 28, 36)
 tabList.BorderSizePixel = 0
 tabList.Parent = mainFrame
 
+local tabCorner = Instance.new("UICorner")
+tabCorner.CornerRadius = UDim.new(0, 8)
+tabCorner.Parent = tabList
+
+local tabLayout = Instance.new("UIListLayout")
+tabLayout.Padding = UDim.new(0, 6)
+tabLayout.Parent = tabList
+
+local tabPad = Instance.new("UIPadding")
+tabPad.PaddingTop = UDim.new(0, 8)
+tabPad.PaddingLeft = UDim.new(0, 8)
+tabPad.PaddingRight = UDim.new(0, 8)
+tabPad.Parent = tabList
+
 -- พื้นที่เนื้อหาขวา
 local contentHolder = Instance.new("Frame")
-contentHolder.Size = UDim2.new(1, -142, 1, -46)
-contentHolder.Position = UDim2.new(0, 136, 0, 42)
+contentHolder.Size = UDim2.new(1, -135, 1, -46)
+contentHolder.Position = UDim2.new(0, 129, 0, 42)
 contentHolder.BackgroundColor3 = Color3.fromRGB(25, 28, 36)
 contentHolder.BorderSizePixel = 0
 contentHolder.Parent = mainFrame
 
+local contentCorner = Instance.new("UICorner")
+contentCorner.CornerRadius = UDim.new(0, 8)
+contentCorner.Parent = contentHolder
+
 local pages = {}
 local tabButtons = {}
-local tabIndex = 0
 
 local function createPage(name)
-	tabIndex += 1
-	local page = Instance.new("Frame")
+	local page = Instance.new("ScrollingFrame")
 	page.Name = name .. "Page"
 	page.Size = UDim2.new(1, 0, 1, 0)
 	page.BackgroundTransparency = 1
 	page.BorderSizePixel = 0
+	page.ScrollBarThickness = 4
+	page.CanvasSize = UDim2.new(0, 0, 0, 0)
+	page.AutomaticCanvasSize = Enum.AutomaticSize.Y
 	page.Visible = false
-	page:SetAttribute("NextY", 10)
 	page.Parent = contentHolder
+
+	local layout = Instance.new("UIListLayout")
+	layout.Padding = UDim.new(0, 8)
+	layout.Parent = page
+
+	local pad = Instance.new("UIPadding")
+	pad.PaddingTop = UDim.new(0, 10)
+	pad.PaddingLeft = UDim.new(0, 10)
+	pad.PaddingRight = UDim.new(0, 10)
+	pad.PaddingBottom = UDim.new(0, 10)
+	pad.Parent = page
 
 	pages[name] = page
 
 	local btn = Instance.new("TextButton")
-	btn.Size = UDim2.new(1, -16, 0, 32)
-	btn.Position = UDim2.new(0, 8, 0, 8 + (tabIndex - 1) * 38)
+	btn.Size = UDim2.new(1, 0, 0, 32)
 	btn.BackgroundColor3 = Color3.fromRGB(35, 39, 50)
 	btn.TextColor3 = Color3.fromRGB(220, 225, 235)
 	btn.Font = Enum.Font.GothamSemibold
@@ -706,16 +638,19 @@ local function createPage(name)
 	btn.BorderSizePixel = 0
 	btn.Parent = tabList
 
+	local btnCorner = Instance.new("UICorner")
+	btnCorner.CornerRadius = UDim.new(0, 6)
+	btnCorner.Parent = btn
+
 	tabButtons[name] = btn
 
 	btn.MouseButton1Click:Connect(function()
 		for pName, pFrame in pairs(pages) do
-			local active = (pName == name)
-			pFrame.Visible = active
-			tabButtons[pName].BackgroundColor3 = active
+			pFrame.Visible = (pName == name)
+			tabButtons[pName].BackgroundColor3 = (pName == name)
 				and Color3.fromRGB(0, 175, 120)
 				or Color3.fromRGB(35, 39, 50)
-			tabButtons[pName].TextColor3 = active
+			tabButtons[pName].TextColor3 = (pName == name)
 				and Color3.fromRGB(15, 20, 18)
 				or Color3.fromRGB(220, 225, 235)
 		end
@@ -724,18 +659,10 @@ local function createPage(name)
 	return page
 end
 
-local function claimRowPos(parent, height)
-	local y = parent:GetAttribute("NextY") or 10
-	parent:SetAttribute("NextY", y + height + 6)
-	return UDim2.new(0, 10, 0, y), UDim2.new(1, -20, 0, height)
-end
-
 local function addToggle(parent, text, defaultVal, callback)
 	local state = defaultVal
-	local pos, size = claimRowPos(parent, 30)
 	local btn = Instance.new("TextButton")
-	btn.Position = pos
-	btn.Size = size
+	btn.Size = UDim2.new(1, 0, 0, 34)
 	btn.BackgroundColor3 = state and Color3.fromRGB(34, 120, 86) or Color3.fromRGB(40, 44, 56)
 	btn.TextColor3 = Color3.fromRGB(255, 255, 255)
 	btn.Font = Enum.Font.GothamSemibold
@@ -743,6 +670,10 @@ local function addToggle(parent, text, defaultVal, callback)
 	btn.Text = text .. ": " .. (state and "ON" or "OFF")
 	btn.BorderSizePixel = 0
 	btn.Parent = parent
+
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 6)
+	corner.Parent = btn
 
 	local function setVisual(newState)
 		state = newState
@@ -758,10 +689,8 @@ local function addToggle(parent, text, defaultVal, callback)
 end
 
 local function addActionButton(parent, text, bgColor, callback)
-	local pos, size = claimRowPos(parent, 30)
 	local btn = Instance.new("TextButton")
-	btn.Position = pos
-	btn.Size = size
+	btn.Size = UDim2.new(1, 0, 0, 34)
 	btn.BackgroundColor3 = bgColor or Color3.fromRGB(52, 92, 165)
 	btn.TextColor3 = Color3.fromRGB(255, 255, 255)
 	btn.Font = Enum.Font.GothamBold
@@ -770,19 +699,25 @@ local function addActionButton(parent, text, bgColor, callback)
 	btn.BorderSizePixel = 0
 	btn.Parent = parent
 
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 6)
+	corner.Parent = btn
+
 	btn.MouseButton1Click:Connect(callback)
 	return btn
 end
 
 local function addStepControl(parent, labelText, initialVal, stepVal, minVal, maxVal, callback)
 	local currentVal = initialVal
-	local pos, size = claimRowPos(parent, 30)
 	local row = Instance.new("Frame")
-	row.Position = pos
-	row.Size = size
+	row.Size = UDim2.new(1, 0, 0, 34)
 	row.BackgroundColor3 = Color3.fromRGB(40, 44, 56)
 	row.BorderSizePixel = 0
 	row.Parent = parent
+
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 6)
+	corner.Parent = row
 
 	local minusBtn = Instance.new("TextButton")
 	minusBtn.Size = UDim2.new(0, 34, 1, 0)
@@ -843,17 +778,19 @@ tabButtons["Main"].BackgroundColor3 = Color3.fromRGB(0, 175, 120)
 tabButtons["Main"].TextColor3 = Color3.fromRGB(15, 20, 18)
 
 -- เนื้อหาแท็บ Main
-local infoPos, infoSize = claimRowPos(mainPage, 122)
 local infoBox = Instance.new("TextLabel")
-infoBox.Position = infoPos
-infoBox.Size = infoSize
+infoBox.Size = UDim2.new(1, 0, 0, 92)
 infoBox.BackgroundColor3 = Color3.fromRGB(33, 37, 48)
 infoBox.TextColor3 = Color3.fromRGB(215, 225, 235)
 infoBox.Font = Enum.Font.Gotham
 infoBox.TextSize = 12
 infoBox.TextWrapped = true
-infoBox.Text = "SECRET HUB v3.0\n- กด Z: Kill All 1 รอบ | กด X: วาร์ปหลังศัตรู | กด L: TP Loop\n- เพิ่ม Invisible & Third Person ในแท็บ Visual\n- เพิ่ม 360 Spin ในแท็บ Movement\n- Aimlock & Auto Fire: กดเปิด/ปิดเองในแท็บ Combat"
+infoBox.Text = "SECRET HUB v2.4\n- กด P: TP Kill Loop 1 รอบ | กด L: สลับ Auto TP Kill Loop\n- กด RightShift: ซ่อน/เปิดเมนู\n- WalkSpeed: 1 - 100 | FOV: 1 - 1000"
 infoBox.Parent = mainPage
+
+local infoCorner = Instance.new("UICorner")
+infoCorner.CornerRadius = UDim.new(0, 6)
+infoCorner.Parent = infoBox
 
 -- เนื้อหาแท็บ Combat
 addToggle(combatPage, "Aimlock (Head)", aimLock, function(v)
@@ -865,49 +802,49 @@ end)
 addToggle(combatPage, "Wall Check", wallCheck, function(v)
 	wallCheck = v
 end)
-addToggle(combatPage, "Auto Fire (On Sight)", autoFireInFOV, function(v)
+addToggle(combatPage, "Auto Fire (Head)", autoFireInFOV, function(v)
 	autoFireInFOV = v
 end)
-addActionButton(combatPage, "Kill All 1 Round Now [Z]", Color3.fromRGB(145, 52, 130), function()
-	triggerTpKillAllOnce()
+addToggle(combatPage, "Key [P] TP Kill 1 Round", keyPTpOnce, function(v)
+	keyPTpOnce = v
 end)
-addActionButton(combatPage, "TP Behind Enemy Now [X]", Color3.fromRGB(185, 70, 55), function()
-	local targetPlayer, targetHead = findNearestEnemyForTP()
-	if targetPlayer and targetHead then
-		teleportBehindAndFire(targetPlayer, targetHead)
-	end
+addToggle(combatPage, "Key [L] TP Kill Loop", keyLTpLoop, function(v)
+	keyLTpLoop = v
+end)
+addActionButton(combatPage, "TP Kill Loop 1 Round [P]", Color3.fromRGB(145, 52, 130), function()
+	triggerTpKillLoopOnce()
 end)
 local _, setTpLoopBtnVisual = addToggle(combatPage, "Auto TP Kill Loop [L]", tpKillActive, function(v)
 	toggleAutoTpLoop(v)
 end)
 updateTpLoopButtonVisual = setTpLoopBtnVisual
 
-addStepControl(combatPage, "TP Burst Shots", tpBurstShots, 1, 1, 15, function(v)
+addStepControl(combatPage, "TP Back Dist (x0.5)", math.floor(tpBackDistance * 2), 1, 4, 16, function(v)
+	tpBackDistance = v * 0.5
+end)
+addStepControl(combatPage, "TP Burst Shots", tpBurstShots, 1, 1, 10, function(v)
 	tpBurstShots = v
 end)
-addStepControl(combatPage, "Fire Rate", fireRate, 1, 1, 30, function(v)
-	fireRate = v
-end)
-addStepControl(combatPage, "Aim Tolerance (px)", aimTolerance, 4, 4, 80, function(v)
-	aimTolerance = v
+addToggle(combatPage, "Mouse Assist", mouseAssist, function(v)
+	mouseAssist = v
 end)
 addToggle(combatPage, "Team Check", teamCheck, function(v)
 	teamCheck = v
 end)
+addStepControl(combatPage, "Fire Rate", fireRate, 1, 1, 25, function(v)
+	fireRate = v
+end)
+addStepControl(combatPage, "Smoothness (%)", math.floor(smoothness * 100), 5, 0, 80, function(v)
+	smoothness = v / 100
+end)
+addStepControl(combatPage, "Aim Tolerance (px)", aimTolerance, 2, 4, 24, function(v)
+	aimTolerance = v
+end)
+addStepControl(combatPage, "TP Loop Delay (x0.05s)", math.floor(tpKillDelay * 20), 1, 2, 20, function(v)
+	tpKillDelay = v * 0.05
+end)
 
 -- เนื้อหาแท็บ Visual
-addToggle(visualPage, "Invisible", invisibleEnabled, function(v)
-	invisibleEnabled = v
-	if not invisibleEnabled and wasInvisible then
-		applyCharacterVisibility(player.Character, false)
-	end
-	wasInvisible = invisibleEnabled
-end)
-addToggle(visualPage, "Third Person View", thirdPersonEnabled, function(v)
-	thirdPersonEnabled = v
-	applyThirdPersonView(v)
-	wasThirdPerson = v
-end)
 addToggle(visualPage, "Show FOV", showFov, function(v)
 	showFov = v
 	if drawingOk and fovCircle then
@@ -935,12 +872,6 @@ addToggle(visualPage, "ESP Team Check", espTeamCheck, function(v)
 end)
 
 -- เนื้อหาแท็บ Movement
-addToggle(movePage, "360 Spin", spin360Enabled, function(v)
-	spin360Enabled = v
-end)
-addStepControl(movePage, "Spin Speed", spinSpeed, 2, 2, 60, function(v)
-	spinSpeed = v
-end)
 addToggle(movePage, "God / Anti-Down", godModeEnabled, function(v)
 	godModeEnabled = v
 	local humanoid = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
@@ -998,10 +929,8 @@ addToggle(movePage, "Noclip", noclip, function(v)
 end)
 
 -- เนื้อหาแท็บ Settings
-local resetPos, resetSize = claimRowPos(settingsPage, 34)
 local resetBtn = Instance.new("TextButton")
-resetBtn.Position = resetPos
-resetBtn.Size = resetSize
+resetBtn.Size = UDim2.new(1, 0, 0, 34)
 resetBtn.BackgroundColor3 = Color3.fromRGB(165, 55, 65)
 resetBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
 resetBtn.Font = Enum.Font.GothamBold
@@ -1009,6 +938,10 @@ resetBtn.TextSize = 13
 resetBtn.Text = "Reset Character"
 resetBtn.BorderSizePixel = 0
 resetBtn.Parent = settingsPage
+
+local resetCorner = Instance.new("UICorner")
+resetCorner.CornerRadius = UDim.new(0, 6)
+resetCorner.Parent = resetBtn
 
 resetBtn.MouseButton1Click:Connect(function()
 	if player.Character then
@@ -1023,7 +956,7 @@ Players.PlayerRemoving:Connect(function(removedPlayer)
 	clearPlayerESP(removedPlayer)
 end)
 
-RunService.RenderStepped:Connect(function(dt)
+RunService.RenderStepped:Connect(function()
 	local camera = workspace.CurrentCamera
 	if not camera then
 		return
@@ -1044,7 +977,27 @@ RunService.RenderStepped:Connect(function(dt)
 		local now = os.clock()
 		if (now - lastTpTime) >= tpKillDelay then
 			lastTpTime = now
-			local targetPlayer, targetHead = findNearestEnemyForTP()
+			local targetPlayer, targetHead = resolveTargetHead(), nil
+			if targetPlayer then
+				for _, p in ipairs(Players:GetPlayers()) do
+					local h = isValidTargetPlayer(p, math.huge, true)
+					if h == targetPlayer then
+						targetHead = h
+						targetPlayer = p
+						break
+					end
+				end
+			end
+			if not targetPlayer then
+				for _, p in ipairs(Players:GetPlayers()) do
+					local h = isValidTargetPlayer(p, math.huge, true)
+					if h then
+						targetPlayer = p
+						targetHead = h
+						break
+					end
+				end
+			end
 			if targetPlayer and targetHead then
 				teleportBehindAndFire(targetPlayer, targetHead)
 			end
@@ -1059,11 +1012,14 @@ RunService.RenderStepped:Connect(function(dt)
 	end
 
 	if aimLock and targetHead then
+		pcall(function()
+			camera.CameraType = Enum.CameraType.Custom
+		end)
 		local targetCFrame = CFrame.lookAt(camera.CFrame.Position, targetHead.Position)
 		if smoothness <= 0 then
 			camera.CFrame = targetCFrame
 		else
-			local alpha = math.clamp(1 - smoothness, 0.12, 1)
+			local alpha = math.clamp(1 - smoothness, 0.25, 1)
 			camera.CFrame = camera.CFrame:Lerp(targetCFrame, alpha)
 		end
 		if onScreen and headScreenPos and headScreenPos.Z > 0 then
@@ -1081,17 +1037,6 @@ RunService.RenderStepped:Connect(function(dt)
 				task.spawn(fireOnce)
 			end
 		end
-	end
-
-	if invisibleEnabled then
-		applyCharacterVisibility(player.Character, true)
-	end
-
-	if thirdPersonEnabled then
-		applyThirdPersonView(true)
-	elseif wasThirdPerson then
-		applyThirdPersonView(false)
-		wasThirdPerson = false
 	end
 
 	for _, targetPlayer in ipairs(Players:GetPlayers()) do
@@ -1153,22 +1098,16 @@ RunService.RenderStepped:Connect(function(dt)
 	end
 end)
 
-RunService.Heartbeat:Connect(function(dt)
+RunService.Heartbeat:Connect(function()
 	local character = player.Character
 	if not character then
 		return
 	end
 
 	local humanoid = character:FindFirstChildOfClass("Humanoid")
-	local root = character:FindFirstChild("HumanoidRootPart")
+	local root = character and character:FindFirstChild("HumanoidRootPart")
 	if not humanoid or not root then
 		return
-	end
-
-	if spin360Enabled and not aimLock and not tpKillAllRunning then
-		pcall(function()
-			root.CFrame = root.CFrame * CFrame.Angles(0, math.rad(spinSpeed * 20) * (dt or 0.016), 0)
-		end)
 	end
 
 	if godModeEnabled then
@@ -1223,3 +1162,10 @@ RunService.Heartbeat:Connect(function(dt)
 		humanoid.PlatformStand = false
 	end
 end)
+```[cite: 2]
+
+---
+
+### ข้อสังเกตเวลาเทสดูดหัว (`Aimlock (Head)`)
+* ถ้าเกมนั้น **ล็อกกล้องด้วย Script ของตัวเกมเอง** (เช่น เกมยิงบางเกมที่เขียน `RenderStepped` บังคับกล้องทับหลังเรา) การหมุน `camera.CFrame` อาจโดนเกมดึงกลับ ให้ลองเปิด `Mouse Assist` คู่กัน หรือลองปรับ `Smoothness (%)` ให้ต่ำลง (เช่น `0%` - `15%`) ครับ
+* ถ้ายังดูดหัวไม่ติดหรือกล้องกระตุกแปลก ๆ บอกอาการเพิ่มได้เลยครับ จะได้ปรับให้ตรงกับระบบกล้องของเกมนั้น ๆ!
