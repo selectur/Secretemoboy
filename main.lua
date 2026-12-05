@@ -40,8 +40,13 @@ local tpBackDistance = 3.2
 local tpBurstShots = 5
 local tpKillActive = false
 local tpKillAllRunning = false
+local tpKillSelectedRunning = false
 local tpKillDelay = 0.14
 local savedReturnCFrame = nil
+
+local selectedTpPlayer = nil
+local tpPlayerCandidates = {}
+local tpPlayerIndex = 0
 
 local fovSize = 220
 local showFov = true
@@ -65,6 +70,8 @@ local currentLockedPlayer = nil
 local toggleAutoTpLoop
 local updateTpLoopButtonVisual
 local refreshAimPartButtons
+local updateSelectedTpPlayerButton
+local cycleSelectedTpPlayer
 
 -- Drawing FOV Circle (ถ้า Executor รองรับ)
 local fovCircle
@@ -321,6 +328,64 @@ local function isValidTargetPlayer(targetPlayer, maxRadius, ignoreFovAndWall)
 	return aimPos, refPart, distFromCenter
 end
 
+local function rebuildTpPlayerCandidates(keepCurrent)
+	local list = {}
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p ~= player then
+			table.insert(list, p)
+		end
+	end
+	table.sort(list, function(a, b)
+		return string.lower(a.Name) < string.lower(b.Name)
+	end)
+
+	tpPlayerCandidates = list
+	if #tpPlayerCandidates == 0 then
+		selectedTpPlayer = nil
+		tpPlayerIndex = 0
+		if updateSelectedTpPlayerButton then
+			updateSelectedTpPlayerButton()
+		end
+		return
+	end
+
+	if keepCurrent and selectedTpPlayer then
+		for idx, p in ipairs(tpPlayerCandidates) do
+			if p == selectedTpPlayer then
+				tpPlayerIndex = idx
+				if updateSelectedTpPlayerButton then
+					updateSelectedTpPlayerButton()
+				end
+				return
+			end
+		end
+	end
+
+	tpPlayerIndex = math.clamp(tpPlayerIndex > 0 and tpPlayerIndex or 1, 1, #tpPlayerCandidates)
+	selectedTpPlayer = tpPlayerCandidates[tpPlayerIndex]
+	if updateSelectedTpPlayerButton then
+		updateSelectedTpPlayerButton()
+	end
+end
+
+cycleSelectedTpPlayer = function()
+	rebuildTpPlayerCandidates(true)
+	if #tpPlayerCandidates == 0 then
+		selectedTpPlayer = nil
+		tpPlayerIndex = 0
+		if updateSelectedTpPlayerButton then
+			updateSelectedTpPlayerButton()
+		end
+		return
+	end
+
+	tpPlayerIndex = (tpPlayerIndex % #tpPlayerCandidates) + 1
+	selectedTpPlayer = tpPlayerCandidates[tpPlayerIndex]
+	if updateSelectedTpPlayerButton then
+		updateSelectedTpPlayerButton()
+	end
+end
+
 local function resolveTargetPoint()
 	if currentLockedPlayer then
 		local stickyPos, stickyPart = isValidTargetPlayer(currentLockedPlayer, fovSize * 1.4, false)
@@ -444,6 +509,65 @@ local function positionBehindAndAim(targetPlayer, aimPos)
 		end
 	end)
 	return true
+end
+
+-- TP Kill ผู้เล่นที่เลือกแล้วกลับที่เดิมอัตโนมัติ
+local function triggerTpKillSelectedAndReturn()
+	if tpKillSelectedRunning then
+		return
+	end
+	rebuildTpPlayerCandidates(true)
+	local targetPlayer = selectedTpPlayer
+	if not targetPlayer or targetPlayer == player then
+		return
+	end
+
+	tpKillSelectedRunning = true
+	currentLockedPlayer = targetPlayer
+
+	task.spawn(function()
+		local myRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+		local returnCFrame = myRoot and myRoot.CFrame or nil
+		local stepDelay = math.clamp(1 / math.max(fireRate, 1), 0.025, 0.12)
+		local startClock = os.clock()
+		local maxShots = math.max(tpBurstShots * 3, 12)
+
+		for _ = 1, maxShots do
+			if (os.clock() - startClock) > 2.2 then
+				break
+			end
+			local char = targetPlayer.Character
+			local hum = char and char:FindFirstChildOfClass("Humanoid")
+			local root = char and char:FindFirstChild("HumanoidRootPart")
+			if not char or not hum or hum.Health <= 0 or not root then
+				break
+			end
+
+			local aimPos = select(1, getTargetAimPoint(char, aimTargetMode)) or root.Position
+			if not positionBehindAndAim(targetPlayer, aimPos) then
+				break
+			end
+			triggerShotNow()
+			task.wait(stepDelay)
+		end
+
+		if holdFireMode then
+			setHoldFireState(false)
+		end
+		if currentLockedPlayer == targetPlayer then
+			currentLockedPlayer = nil
+		end
+
+		local curRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+		if returnCFrame and curRoot then
+			pcall(function()
+				curRoot.CFrame = returnCFrame
+				curRoot.AssemblyLinearVelocity = Vector3.zero
+			end)
+		end
+
+		tpKillSelectedRunning = false
+	end)
 end
 
 local function teleportBehindAndFire(targetPlayer, aimPos)
@@ -898,7 +1022,7 @@ infoBox.TextColor3 = Color3.fromRGB(215, 225, 235)
 infoBox.Font = Enum.Font.Gotham
 infoBox.TextSize = 12
 infoBox.TextWrapped = true
-infoBox.Text = "SECRET HUB v2.5\n- กด K: วาร์ปหลังศัตรู + ยิงรัว | กด L: กดครั้งเดียวเก็บ 1 รอบแล้วหยุด\n- เลือกจุดล็อคได้: Aim Head / Aim Neck / Aim Body + No Recoil\n- WalkSpeed: 1 - 100 | FOV: 1 - 1000"
+infoBox.Text = "SECRET HUB v2.6\n- กด K: วาร์ปหลังศัตรู + ยิงรัว | กด L: เก็บ 1 รอบแล้วกลับที่เดิม\n- เลือกชื่อผู้เล่นได้ในแท็บ Combat แล้วกด TP Kill Selected\n- เลือกจุดล็อคได้: Aim Head / Aim Neck / Aim Body + No Recoil"
 infoBox.Parent = mainPage
 
 local infoCorner = Instance.new("UICorner")
@@ -970,6 +1094,29 @@ refreshAimPartButtons = function()
 		setAimBodyVisual(aimLock and aimTargetMode == "Body")
 	end
 end
+
+local selectTpBtn = addActionButton(combatPage, "TP Target: None", Color3.fromRGB(48, 118, 148), function()
+	cycleSelectedTpPlayer()
+end)
+
+updateSelectedTpPlayerButton = function()
+	if not selectTpBtn then
+		return
+	end
+	if selectedTpPlayer and selectedTpPlayer.Parent then
+		selectTpBtn.Text = "TP Target: " .. selectedTpPlayer.Name
+	else
+		selectTpBtn.Text = "TP Target: None"
+	end
+end
+
+addActionButton(combatPage, "Refresh TP Players", Color3.fromRGB(64, 74, 96), function()
+	rebuildTpPlayerCandidates(true)
+end)
+
+addActionButton(combatPage, "TP Kill Selected & Return", Color3.fromRGB(190, 58, 78), function()
+	triggerTpKillSelectedAndReturn()
+end)
 
 addToggle(combatPage, "No Recoil", noRecoilEnabled, function(v)
 	noRecoilEnabled = v
@@ -1142,11 +1289,21 @@ resetBtn.MouseButton1Click:Connect(function()
 	end
 end)
 
+rebuildTpPlayerCandidates(false)
+
+Players.PlayerAdded:Connect(function()
+	rebuildTpPlayerCandidates(true)
+end)
+
 Players.PlayerRemoving:Connect(function(removedPlayer)
 	if currentLockedPlayer == removedPlayer then
 		currentLockedPlayer = nil
 	end
+	if selectedTpPlayer == removedPlayer then
+		selectedTpPlayer = nil
+	end
 	clearPlayerESP(removedPlayer)
+	rebuildTpPlayerCandidates(true)
 end)
 
 RunService.RenderStepped:Connect(function()
