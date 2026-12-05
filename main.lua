@@ -18,6 +18,8 @@ local mouse = player:GetMouse()
 -- สถานะฟีเจอร์
 local aimLock = false
 local aimTargetMode = "Head" -- "Head", "Neck", "Body"
+local noRecoilEnabled = false
+local noRecoilStrength = 0.85 -- 0.0 - 1.0
 local wallCheck = true
 local teamCheck = true
 local smoothness = 0.12
@@ -28,6 +30,7 @@ local autoFireInFOV = true
 local holdFireMode = false
 local fireRate = 14
 local lastShotTime = 0
+local lastShotClock = 0
 local isFiring = false
 local isHoldingMouse = false
 
@@ -62,6 +65,7 @@ local currentLockedPlayer = nil
 
 local toggleAutoTpLoop
 local updateTpLoopButtonVisual
+local refreshAimPartButtons
 
 -- Drawing FOV Circle (ถ้า Executor รองรับ)
 local fovCircle
@@ -395,6 +399,7 @@ local function triggerShotNow()
 		return
 	end
 	isFiring = true
+	lastShotClock = os.clock()
 
 	local character = player.Character
 	local tool = character and character:FindFirstChildOfClass("Tool")
@@ -793,7 +798,9 @@ local function addActionButton(parent, text, bgColor, callback)
 	corner.CornerRadius = UDim.new(0, 6)
 	corner.Parent = btn
 
-	btn.MouseButton1Click:Connect(callback)
+	btn.MouseButton1Click:Connect(function()
+		callback(btn)
+	end)
 	return btn
 end
 
@@ -875,7 +882,7 @@ infoBox.TextColor3 = Color3.fromRGB(215, 225, 235)
 infoBox.Font = Enum.Font.Gotham
 infoBox.TextSize = 12
 infoBox.TextWrapped = true
-infoBox.Text = "SECRET HUB v2.4\n- กด K: วาร์ปหลังศัตรู + ยิงรัว | กด L: สลับ TP Kill Loop\n- เลือกจุดล็อคได้: Head / Neck / Body\n- WalkSpeed: 1 - 100 | FOV: 1 - 1000"
+infoBox.Text = "SECRET HUB v2.4\n- กด K: วาร์ปหลังศัตรู + ยิงรัว | กด L: สลับ TP Kill Loop\n- แยกปุ่ม Aim Head / Aim Neck / Aim Body + No Recoil\n- WalkSpeed: 1 - 100 | FOV: 1 - 1000"
 infoBox.Parent = mainPage
 
 local infoCorner = Instance.new("UICorner")
@@ -888,19 +895,72 @@ addToggle(combatPage, "Aimlock", aimLock, function(v)
 	if not v then
 		currentLockedPlayer = nil
 	end
-end)
-
-local aimModes = { "Head", "Neck", "Body" }
-local aimModeIndex = 1
-addActionButton(combatPage, "Lock Target: " .. aimTargetMode, Color3.fromRGB(48, 118, 148), function(btn)
-	aimModeIndex = (aimModeIndex % #aimModes) + 1
-	aimTargetMode = aimModes[aimModeIndex]
-	currentLockedPlayer = nil
-	if btn and btn:IsA("TextButton") then
-		btn.Text = "Lock Target: " .. aimTargetMode
+	if refreshAimPartButtons then
+		refreshAimPartButtons()
 	end
 end)
 
+local setAimHeadVisual, setAimNeckVisual, setAimBodyVisual
+local _, fHead = addToggle(combatPage, "Aim Head", aimTargetMode == "Head", function(v)
+	if v then
+		aimTargetMode = "Head"
+		aimLock = true
+		currentLockedPlayer = nil
+	elseif aimTargetMode == "Head" then
+		aimLock = false
+	end
+	if refreshAimPartButtons then
+		refreshAimPartButtons()
+	end
+end)
+setAimHeadVisual = fHead
+
+local _, fNeck = addToggle(combatPage, "Aim Neck", aimTargetMode == "Neck", function(v)
+	if v then
+		aimTargetMode = "Neck"
+		aimLock = true
+		currentLockedPlayer = nil
+	elseif aimTargetMode == "Neck" then
+		aimLock = false
+	end
+	if refreshAimPartButtons then
+		refreshAimPartButtons()
+	end
+end)
+setAimNeckVisual = fNeck
+
+local _, fBody = addToggle(combatPage, "Aim Body", aimTargetMode == "Body", function(v)
+	if v then
+		aimTargetMode = "Body"
+		aimLock = true
+		currentLockedPlayer = nil
+	elseif aimTargetMode == "Body" then
+		aimLock = false
+	end
+	if refreshAimPartButtons then
+		refreshAimPartButtons()
+	end
+end)
+setAimBodyVisual = fBody
+
+refreshAimPartButtons = function()
+	if setAimHeadVisual then
+		setAimHeadVisual(aimLock and aimTargetMode == "Head")
+	end
+	if setAimNeckVisual then
+		setAimNeckVisual(aimLock and aimTargetMode == "Neck")
+	end
+	if setAimBodyVisual then
+		setAimBodyVisual(aimLock and aimTargetMode == "Body")
+	end
+end
+
+addToggle(combatPage, "No Recoil", noRecoilEnabled, function(v)
+	noRecoilEnabled = v
+end)
+addStepControl(combatPage, "No Recoil Strength (%)", math.floor(noRecoilStrength * 100), 5, 0, 100, function(v)
+	noRecoilStrength = v / 100
+end)
 addToggle(combatPage, "Wall Check", wallCheck, function(v)
 	wallCheck = v
 end)
@@ -1101,7 +1161,7 @@ RunService.RenderStepped:Connect(function()
 		end
 	end
 
-	local aimPos = (aimLock or autoFireInFOV) and resolveTargetPoint() or nil
+	local aimPos = (aimLock or autoFireInFOV or noRecoilEnabled) and resolveTargetPoint() or nil
 	local targetScreenPos, onScreen
 
 	if aimPos then
@@ -1118,6 +1178,13 @@ RunService.RenderStepped:Connect(function()
 		else
 			local alpha = math.clamp(1 - smoothness, 0.2, 0.75)
 			camera.CFrame = camera.CFrame:Lerp(targetCFrame, alpha)
+		end
+	elseif noRecoilEnabled and aimPos and onScreen and targetScreenPos and targetScreenPos.Z > 0 then
+		local sinceShot = os.clock() - lastShotClock
+		if sinceShot <= 0.25 or isHoldingMouse then
+			local targetCFrame = CFrame.lookAt(camera.CFrame.Position, aimPos)
+			local recoilAlpha = math.clamp(noRecoilStrength * 0.65, 0.05, 0.85)
+			camera.CFrame = camera.CFrame:Lerp(targetCFrame, recoilAlpha)
 		end
 	end
 
