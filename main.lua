@@ -18,19 +18,19 @@ local player = Players.LocalPlayer
 local mouse = player:GetMouse()
 
 -- สถานะฟีเจอร์
-local aimLock = false
+local aimLock = true
 local aimTargetMode = "Head" -- "Head", "Neck", "Body"
-local noRecoilEnabled = false
-local noRecoilStrength = 0.85 -- 0.0 - 1.0
+local noRecoilEnabled = true
+local noRecoilStrength = 0.90 -- 0.0 - 1.0
 local wallCheck = true
 local teamCheck = true
-local smoothness = 0.12
+local smoothness = 0.0 -- 0 = หันเล็งทันทีไม่หน่วงเวลา
 local mouseAssist = false
-local aimTolerance = 32
+local aimTolerance = 120
 
 local autoFireInFOV = true
 local holdFireMode = false
-local fireRate = 14
+local fireRate = 25
 local lastShotTime = 0
 local lastShotClock = 0
 local isHoldingMouse = false
@@ -45,7 +45,7 @@ local tpKillDelay = 0.18
 local lastTpTime = 0
 local savedReturnCFrame = nil
 
-local fovSize = 150
+local fovSize = 240
 local showFov = true
 
 local espCharacter = true
@@ -184,20 +184,13 @@ end
 local function applyWalkSpeed(character)
 	local char = character or player.Character
 	local humanoid = char and char:FindFirstChildOfClass("Humanoid")
-	if not humanoid then
+	if not humanoid or flying then
 		return
 	end
-	if speedEnabled and not flying then
+	local desiredSpeed = speedEnabled and walkSpeedValue or 16
+	if humanoid.WalkSpeed ~= desiredSpeed then
 		pcall(function()
-			if humanoid.WalkSpeed ~= walkSpeedValue then
-				humanoid.WalkSpeed = walkSpeedValue
-			end
-		end)
-	elseif not speedEnabled and not flying then
-		pcall(function()
-			if humanoid.WalkSpeed ~= 16 then
-				humanoid.WalkSpeed = 16
-			end
+			humanoid.WalkSpeed = desiredSpeed
 		end)
 	end
 end
@@ -577,18 +570,14 @@ local function triggerShotNow()
 
 	if holdFireMode then
 		setHoldFireState(true)
-	elseif type(mouse1click) == "function" then
-		pcall(function()
-			mouse1click()
-		end)
 	elseif type(mouse1press) == "function" and type(mouse1release) == "function" then
 		pcall(function()
 			mouse1press()
+			mouse1release()
 		end)
-		task.delay(0.015, function()
-			pcall(function()
-				mouse1release()
-			end)
+	elseif type(mouse1click) == "function" then
+		pcall(function()
+			mouse1click()
 		end)
 	end
 end
@@ -1174,13 +1163,13 @@ end)
 addToggle(combatPage, "Team Check", teamCheck, function(v)
 	teamCheck = v
 end)
-addStepControl(combatPage, "Fire Rate", fireRate, 1, 1, 25, function(v)
+addStepControl(combatPage, "Fire Rate", fireRate, 1, 1, 40, function(v)
 	fireRate = v
 end)
 addStepControl(combatPage, "Smoothness (%)", math.floor(smoothness * 100), 5, 0, 80, function(v)
 	smoothness = v / 100
 end)
-addStepControl(combatPage, "Aim Tolerance (px)", aimTolerance, 2, 6, 80, function(v)
+addStepControl(combatPage, "Aim Tolerance (px)", aimTolerance, 5, 10, 250, function(v)
 	aimTolerance = v
 end)
 addStepControl(combatPage, "TP Loop Delay (x0.05s)", math.floor(tpKillDelay * 20), 1, 2, 20, function(v)
@@ -1407,7 +1396,7 @@ RunService.RenderStepped:Connect(function()
 	local shouldFire = false
 	if autoFireInFOV and aimPos and onScreen and targetScreenPos and targetScreenPos.Z > 0 then
 		local aimError = (Vector2.new(targetScreenPos.X, targetScreenPos.Y) - center).Magnitude
-		if aimError <= aimTolerance then
+		if aimLock or aimError <= aimTolerance then
 			shouldFire = true
 		end
 	end
