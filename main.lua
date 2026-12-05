@@ -21,14 +21,14 @@ local wallCheck = true
 local teamCheck = true
 local smoothness = 0.05
 local mouseAssist = true
-local aimTolerance = 10
+local aimTolerance = 18
 
-local autoFireInFOV = false
-local fireRate = 16
+local autoFireInFOV = true
+local fireRate = 20
 local lastShotTime = 0
 local isFiring = false
 
-local keyXTpBehind = true
+local keyKTpBehind = true
 local keyLTpLoop = true
 local tpBackDistance = 3.2
 local tpBurstShots = 4
@@ -41,7 +41,7 @@ local savedReturnCFrame = nil
 local fovSize = 150
 local showFov = true
 
-local espCharacter = false
+local espCharacter = true
 local espName = false
 local espTeamCheck = true
 
@@ -264,7 +264,7 @@ end
 
 local function resolveTargetHead()
 	if currentLockedPlayer then
-		local stickyHead = isValidTargetPlayer(currentLockedPlayer, fovSize * 1.15, false)
+		local stickyHead = isValidTargetPlayer(currentLockedPlayer, fovSize * 1.2, false)
 		if stickyHead then
 			return stickyHead
 		else
@@ -314,7 +314,7 @@ local function findNearestEnemyForTP()
 end
 
 local function guideMouseToHead(targetHead, screenPos)
-	if not mouseAssist or not targetHead then
+	if not mouseAssist or not targetHead or not screenPos then
 		return
 	end
 
@@ -324,13 +324,13 @@ local function guideMouseToHead(targetHead, screenPos)
 		end
 	end)
 
-	if type(mousemoverel) == "function" and screenPos then
+	if type(mousemoverel) == "function" then
 		local camera = workspace.CurrentCamera
 		if camera then
 			local center = Vector2.new(camera.ViewportSize.X / 2, camera.ViewportSize.Y / 2)
-			local deltaX = (screenPos.X - center.X) * 0.55
-			local deltaY = (screenPos.Y - center.Y) * 0.55
-			if math.abs(deltaX) > 0.5 or math.abs(deltaY) > 0.5 then
+			local deltaX = (screenPos.X - center.X) * 0.85
+			local deltaY = (screenPos.Y - center.Y) * 0.85
+			if math.abs(deltaX) > 0.25 or math.abs(deltaY) > 0.25 then
 				pcall(function()
 					mousemoverel(deltaX, deltaY)
 				end)
@@ -356,7 +356,7 @@ local function fireOnce()
 	if type(mouse1press) == "function" and type(mouse1release) == "function" then
 		pcall(function()
 			mouse1press()
-			task.wait(0.01)
+			task.wait(0.008)
 			mouse1release()
 		end)
 	elseif type(mouse1click) == "function" then
@@ -398,7 +398,7 @@ local function teleportBehindAndFire(targetPlayer, targetHead)
 	currentLockedPlayer = targetPlayer
 
 	task.spawn(function()
-		local stepDelay = math.clamp(1 / math.max(fireRate, 1), 0.025, 0.15)
+		local stepDelay = math.clamp(1 / math.max(fireRate, 1), 0.02, 0.15)
 		for _ = 1, tpBurstShots do
 			if not enemyHum or enemyHum.Health <= 0 then
 				break
@@ -422,7 +422,7 @@ local function triggerTpKillAllOnce()
 	task.spawn(function()
 		local myRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
 		local returnCFrame = myRoot and myRoot.CFrame or nil
-		local stepDelay = math.clamp(1 / math.max(fireRate, 1), 0.025, 0.14)
+		local stepDelay = math.clamp(1 / math.max(fireRate, 1), 0.02, 0.14)
 
 		-- เก็บรายชื่อเป้าหมายที่ยังมีชีวิต ณ ตอนกดรอบนี้
 		local queue = {}
@@ -583,7 +583,7 @@ UIS.InputBegan:Connect(function(input, processed)
 	end
 	if input.KeyCode == Enum.KeyCode.RightShift then
 		mainFrame.Visible = not mainFrame.Visible
-	elseif input.KeyCode == Enum.KeyCode.X and keyXTpBehind then
+	elseif input.KeyCode == Enum.KeyCode.K and keyKTpBehind then
 		local targetPlayer, targetHead = findNearestEnemyForTP()
 		if targetPlayer and targetHead then
 			teleportBehindAndFire(targetPlayer, targetHead)
@@ -812,7 +812,7 @@ infoBox.TextColor3 = Color3.fromRGB(215, 225, 235)
 infoBox.Font = Enum.Font.Gotham
 infoBox.TextSize = 12
 infoBox.TextWrapped = true
-infoBox.Text = "SECRET HUB v2.4\n- กด X: วาร์ปหลังศัตรู + ยิงรัว | กด L: สลับ TP Kill Loop\n- TP Kill All: กด 1 ครั้งไล่เก็บทีละตัวจนหมดรอบ\n- WalkSpeed: 1 - 100 | FOV: 1 - 1000"
+infoBox.Text = "SECRET HUB v2.4\n- กด K: วาร์ปหลังศัตรู + ยิงรัว | กด L: สลับ TP Kill Loop\n- TP Kill All: กด 1 ครั้งไล่เก็บทีละตัวจนหมดรอบ\n- WalkSpeed: 1 - 100 | FOV: 1 - 1000"
 infoBox.Parent = mainPage
 
 local infoCorner = Instance.new("UICorner")
@@ -832,13 +832,13 @@ end)
 addToggle(combatPage, "Auto Fire (Head)", autoFireInFOV, function(v)
 	autoFireInFOV = v
 end)
-addToggle(combatPage, "Key [X] TP Behind Enemy", keyXTpBehind, function(v)
-	keyXTpBehind = v
+addToggle(combatPage, "Key [K] TP Behind Enemy", keyKTpBehind, function(v)
+	keyKTpBehind = v
 end)
 addToggle(combatPage, "Key [L] TP Kill Loop", keyLTpLoop, function(v)
 	keyLTpLoop = v
 end)
-addActionButton(combatPage, "TP Behind Enemy Now [X]", Color3.fromRGB(185, 70, 55), function()
+addActionButton(combatPage, "TP Behind Enemy Now [K]", Color3.fromRGB(185, 70, 55), function()
 	local targetPlayer, targetHead = findNearestEnemyForTP()
 	if targetPlayer and targetHead then
 		teleportBehindAndFire(targetPlayer, targetHead)
@@ -870,7 +870,7 @@ end)
 addStepControl(combatPage, "Smoothness (%)", math.floor(smoothness * 100), 5, 0, 80, function(v)
 	smoothness = v / 100
 end)
-addStepControl(combatPage, "Aim Tolerance (px)", aimTolerance, 2, 4, 24, function(v)
+addStepControl(combatPage, "Aim Tolerance (px)", aimTolerance, 2, 4, 36, function(v)
 	aimTolerance = v
 end)
 addStepControl(combatPage, "TP Loop Delay (x0.05s)", math.floor(tpKillDelay * 20), 1, 2, 20, function(v)
@@ -1024,13 +1024,15 @@ RunService.RenderStepped:Connect(function()
 		headScreenPos, onScreen = camera:WorldToViewportPoint(targetHead.Position)
 	end
 
-	if aimLock and targetHead then
-		local targetCFrame = CFrame.lookAt(camera.CFrame.Position, targetHead.Position)
-		if smoothness <= 0 then
-			camera.CFrame = targetCFrame
-		else
-			local alpha = math.clamp(1 - smoothness, 0.12, 1)
-			camera.CFrame = camera.CFrame:Lerp(targetCFrame, alpha)
+	if targetHead then
+		if aimLock then
+			local targetCFrame = CFrame.lookAt(camera.CFrame.Position, targetHead.Position)
+			if smoothness <= 0 then
+				camera.CFrame = targetCFrame
+			else
+				local alpha = math.clamp(1 - smoothness, 0.2, 1)
+				camera.CFrame = camera.CFrame:Lerp(targetCFrame, alpha)
+			end
 		end
 		if onScreen and headScreenPos and headScreenPos.Z > 0 then
 			guideMouseToHead(targetHead, headScreenPos)
@@ -1115,7 +1117,7 @@ RunService.Heartbeat:Connect(function()
 	end
 
 	local humanoid = character:FindFirstChildOfClass("Humanoid")
-	local root = character:FindFirstChild("HumanoidRootPart")
+	local root = character and character:FindFirstChild("HumanoidRootPart")
 	if not humanoid or not root then
 		return
 	end
@@ -1172,3 +1174,4 @@ RunService.Heartbeat:Connect(function()
 		humanoid.PlatformStand = false
 	end
 end)
+```[cite: 5, 6]
