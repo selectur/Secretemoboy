@@ -15,9 +15,8 @@ local TeleportService = game:GetService("TeleportService")
 local HttpService = game:GetService("HttpService")
 
 local player = Players.LocalPlayer
-local mouse = player:GetMouse()
 
--- สถานะฟีเจอร์ (ตัด Prediction และ Anti-Sky Recoil ออก + เพิ่มยิง 1-3 เม็ดแล้วพัก 0.1 วิ)
+-- สถานะฟีเจอร์ (ไม่มี Prediction / Anti-Sky Recoil + ยิง 1-3 เม็ดแล้วพัก 0.10s)
 local aimLock = true
 local aimTargetMode = "Head" -- "Head", "Neck", "Body"
 local noRecoilEnabled = true
@@ -225,7 +224,6 @@ local function resetCharacterCollisions(character, state)
 	end
 end
 
--- คืนค่าตำแหน่งจุดเล็งตามโหมด Head / Neck / Body (ไม่มี Prediction / Anti-Sky Recoil)
 local function getTargetAimPoint(character, mode)
 	if not character then
 		return nil, nil
@@ -867,7 +865,7 @@ contentHolder.Parent = mainFrame
 
 local contentCorner = Instance.new("UICorner")
 contentCorner.CornerRadius = UDim.new(0, 8)
-contentHolder.Parent = contentHolder
+contentCorner.Parent = contentHolder
 
 local pages = {}
 local tabButtons = {}
@@ -1060,7 +1058,7 @@ infoBox.TextColor3 = Color3.fromRGB(215, 225, 235)
 infoBox.Font = Enum.Font.Gotham
 infoBox.TextSize = 12
 infoBox.TextWrapped = true
-infoBox.Text = "SECRET HUB v2.9\n- ตัด Prediction และ Anti-Sky Recoil ออกแล้ว\n- ยิงทีละ 1-3 เม็ด แล้วปล่อยพัก 0.1s ก่อนยิงชุดถัดไป\n- กด K: วาร์ปหลังศัตรู + ยิงรัว | กด L: เก็บ 1 รอบแล้วกลับที่เดิม"
+infoBox.Text = "SECRET HUB v2.9\n- ตัด Prediction และ Anti-Sky Recoil ออกแล้ว\n- ยิงทีละ 1-3 เม็ด แล้วปล่อยพัก 0.10s ก่อนยิงชุดถัดไป\n- กด K: วาร์ปหลังศัตรู + ยิงรัว | กด L: เก็บ 1 รอบแล้วกลับที่เดิม"
 infoBox.Parent = mainPage
 
 local infoCorner = Instance.new("UICorner")
