@@ -39,9 +39,11 @@ local keyKTpBehind = true
 local keyLTpLoop = true
 local tpBackDistance = 3.2
 local tpBurstShots = 4
+local tpKillActive = false
 local tpKillAllRunning = false
 local tpKillDelay = 0.18
-local selectedTpPlayerName = "Nearest" -- "Nearest" หรือชื่อผู้เล่นที่เลือก
+local lastTpTime = 0
+local savedReturnCFrame = nil
 
 local fovSize = 240
 local showFov = true
@@ -65,8 +67,9 @@ local lastHopAttempt = 0
 
 local currentLockedPlayer = nil
 
+local toggleAutoTpLoop
+local updateTpLoopButtonVisual
 local refreshAimPartButtons
-local refreshTpTargetLabel
 
 -- Drawing FOV Circle (ถ้า Executor รองรับ)
 local fovCircle
@@ -427,21 +430,11 @@ local function resolveTargetPoint()
 	return bestPos, bestPart
 end
 
-local function findSelectedOrNearestEnemyForTP()
-	if selectedTpPlayerName and selectedTpPlayerName ~= "Nearest" then
-		local chosen = Players:FindFirstChild(selectedTpPlayerName)
-		if chosen and chosen:IsA("Player") then
-			local aimPos, refPart, dist = isValidTargetPlayer(chosen, math.huge, true)
-			if aimPos then
-				return chosen, aimPos, refPart, dist
-			end
-		end
-	end
-
+local function findNearestEnemyForTP()
 	if currentLockedPlayer then
-		local lockedPos, lockedPart, lockedDist = isValidTargetPlayer(currentLockedPlayer, math.huge, true)
+		local lockedPos, lockedPart = isValidTargetPlayer(currentLockedPlayer, math.huge, true)
 		if lockedPos then
-			return currentLockedPlayer, lockedPos, lockedPart, lockedDist
+			return currentLockedPlayer, lockedPos, lockedPart
 		end
 	end
 
@@ -460,7 +453,7 @@ local function findSelectedOrNearestEnemyForTP()
 		end
 	end
 
-	return nearestPlayer, nearestPos, nearestPart, nearestDist
+	return nearestPlayer, nearestPos, nearestPart
 end
 
 local function setHoldFireState(active)
@@ -553,7 +546,7 @@ local function teleportBehindAndFire(targetPlayer, aimPos)
 	end)
 end
 
--- ลูปเก็บศัตรู 1 รอบต่อการกด แล้วกลับจุดเริ่มต้นเดิม
+-- ฟังก์ชันแยก: ไล่เก็บศัตรูทีละตัวจนหมดในรอบเดียว (ไม่ลูปซ้ำรอบใหม่)
 local function triggerTpKillAllOnce()
 	if tpKillAllRunning then
 		return
@@ -601,7 +594,6 @@ local function triggerTpKillAllOnce()
 			setHoldFireState(false)
 		end
 		currentLockedPlayer = nil
-
 		local curRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
 		if returnCFrame and curRoot then
 			pcall(function()
@@ -612,6 +604,25 @@ local function triggerTpKillAllOnce()
 
 		tpKillAllRunning = false
 	end)
+end
+
+toggleAutoTpLoop = function(state)
+	tpKillActive = state
+	local myRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+	if tpKillActive and myRoot then
+		savedReturnCFrame = myRoot.CFrame
+	elseif not tpKillActive and savedReturnCFrame and myRoot then
+		pcall(function()
+			myRoot.CFrame = savedReturnCFrame
+		end)
+		savedReturnCFrame = nil
+	end
+	if not tpKillActive and holdFireMode then
+		setHoldFireState(false)
+	end
+	if updateTpLoopButtonVisual then
+		updateTpLoopButtonVisual(tpKillActive)
+	end
 end
 
 -- สีธีม UI ที่สะอาดตา โทนเข้มสบายตา + Accent เขียวมิ้นต์
@@ -735,7 +746,7 @@ subTitleLabel.TextXAlignment = Enum.TextXAlignment.Left
 subTitleLabel.TextColor3 = THEME.textMuted
 subTitleLabel.Font = Enum.Font.GothamMedium
 subTitleLabel.TextSize = 11
-subTitleLabel.Text = "v2.6  •  [K] TP Behind  |  [L] Kill Loop 1 รอบ"
+subTitleLabel.Text = "v2.5  •  RightShift ซ่อน/เปิด"
 subTitleLabel.Parent = topBar
 
 local closeBtn = Instance.new("TextButton")
@@ -769,12 +780,12 @@ UIS.InputBegan:Connect(function(input, processed)
 	if input.KeyCode == Enum.KeyCode.RightShift then
 		mainFrame.Visible = not mainFrame.Visible
 	elseif input.KeyCode == Enum.KeyCode.K and keyKTpBehind then
-		local targetPlayer, aimPos = findSelectedOrNearestEnemyForTP()
+		local targetPlayer, aimPos = findNearestEnemyForTP()
 		if targetPlayer and aimPos then
 			teleportBehindAndFire(targetPlayer, aimPos)
 		end
 	elseif input.KeyCode == Enum.KeyCode.L and keyLTpLoop then
-		triggerTpKillAllOnce()
+		toggleAutoTpLoop(not tpKillActive)
 	end
 end)
 
@@ -1021,7 +1032,7 @@ infoBox.Font = Enum.Font.Gotham
 infoBox.TextSize = 12
 infoBox.TextWrapped = true
 infoBox.TextXAlignment = Enum.TextXAlignment.Left
-infoBox.Text = "  • [K] TP หลังผู้เล่นที่เลือก/ใกล้สุด   |   [L] Kill Loop 1 รอบแล้วกลับจุดเดิม\n  • เลือกชื่อผู้เล่นสำหรับ TP ได้ในแท็บ Combat\n  • Smoothness เริ่มต้น 0  |  WalkSpeed 1 - 100\n  • กด RightShift เพื่อซ่อน/เปิดเมนู"
+infoBox.Text = "  • [K] วาร์ปหลังศัตรู + ยิงรัว   |   [L] สลับ TP Kill Loop\n  • แยกจุดเล็ง Aim Head / Aim Neck / Aim Body + No Recoil\n  • Smoothness เริ่มต้น 0  |  WalkSpeed 1 - 100\n  • กด RightShift หรือปุ่มมุมซ้ายบนเพื่อซ่อน/เปิดเมนู"
 infoBox.Parent = mainPage
 
 local infoCorner = Instance.new("UICorner")
@@ -1133,133 +1144,26 @@ addStepControl(combatPage, "Aim Tolerance (px)", aimTolerance, 5, 10, 250, funct
 	aimTolerance = v
 end)
 
-addSectionHeader(combatPage, "Target Player & Teleport Kill")
-local targetSelectorRow = Instance.new("Frame")
-targetSelectorRow.Size = UDim2.new(1, 0, 0, 34)
-targetSelectorRow.BackgroundColor3 = THEME.bgControl
-targetSelectorRow.BorderSizePixel = 0
-targetSelectorRow.Parent = combatPage
-Instance.new("UICorner", targetSelectorRow).CornerRadius = UDim.new(0, 7)
-addStroke(targetSelectorRow, THEME.border, 1, 0.65)
-
-local targetLabel = Instance.new("TextLabel")
-targetLabel.Size = UDim2.new(1, -138, 1, 0)
-targetLabel.Position = UDim2.new(0, 10, 0, 0)
-targetLabel.BackgroundTransparency = 1
-targetLabel.TextXAlignment = Enum.TextXAlignment.Left
-targetLabel.TextTruncate = Enum.TextTruncate.AtEnd
-targetLabel.TextColor3 = THEME.textPrimary
-targetLabel.Font = Enum.Font.GothamSemibold
-targetLabel.TextSize = 12
-targetLabel.Text = "TP Target: Nearest"
-targetLabel.Parent = targetSelectorRow
-
-local prevPlayerBtn = Instance.new("TextButton")
-prevPlayerBtn.Size = UDim2.new(0, 62, 1, -6)
-prevPlayerBtn.Position = UDim2.new(1, -128, 0, 3)
-prevPlayerBtn.BackgroundColor3 = THEME.bgControlHover
-prevPlayerBtn.TextColor3 = THEME.textPrimary
-prevPlayerBtn.Font = Enum.Font.GothamBold
-prevPlayerBtn.TextSize = 11
-prevPlayerBtn.Text = "Prev"
-prevPlayerBtn.BorderSizePixel = 0
-prevPlayerBtn.Parent = targetSelectorRow
-Instance.new("UICorner", prevPlayerBtn).CornerRadius = UDim.new(0, 6)
-
-local nextPlayerBtn = Instance.new("TextButton")
-nextPlayerBtn.Size = UDim2.new(0, 60, 1, -6)
-nextPlayerBtn.Position = UDim2.new(1, -63, 0, 3)
-nextPlayerBtn.BackgroundColor3 = THEME.bgControlHover
-nextPlayerBtn.TextColor3 = THEME.textPrimary
-nextPlayerBtn.Font = Enum.Font.GothamBold
-nextPlayerBtn.TextSize = 11
-nextPlayerBtn.Text = "Next"
-nextPlayerBtn.BorderSizePixel = 0
-nextPlayerBtn.Parent = targetSelectorRow
-Instance.new("UICorner", nextPlayerBtn).CornerRadius = UDim.new(0, 6)
-
-local function getCandidatePlayerNames()
-	local list = { "Nearest" }
-	for _, p in ipairs(Players:GetPlayers()) do
-		if p ~= player then
-			table.insert(list, p.Name)
-		end
-	end
-	return list
-end
-
-refreshTpTargetLabel = function()
-	local candidates = getCandidatePlayerNames()
-	local found = false
-	for _, name in ipairs(candidates) do
-		if name == selectedTpPlayerName then
-			found = true
-			break
-		end
-	end
-	if not found then
-		selectedTpPlayerName = "Nearest"
-	end
-
-	if selectedTpPlayerName == "Nearest" then
-		targetLabel.Text = "TP Target: Nearest"
-	else
-		local pObj = Players:FindFirstChild(selectedTpPlayerName)
-		local disp = (pObj and pObj.DisplayName ~= selectedTpPlayerName) and (" (" .. pObj.DisplayName .. ")") or ""
-		targetLabel.Text = "TP Target: " .. selectedTpPlayerName .. disp
-	end
-end
-
-local function cycleTpTarget(step)
-	local candidates = getCandidatePlayerNames()
-	if #candidates == 0 then
-		selectedTpPlayerName = "Nearest"
-		refreshTpTargetLabel()
-		return
-	end
-	local idx = 1
-	for i, name in ipairs(candidates) do
-		if name == selectedTpPlayerName then
-			idx = i
-			break
-		end
-	end
-	local nextIdx = ((idx - 1 + step) % #candidates) + 1
-	selectedTpPlayerName = candidates[nextIdx]
-	refreshTpTargetLabel()
-end
-
-prevPlayerBtn.MouseButton1Click:Connect(function()
-	cycleTpTarget(-1)
-end)
-nextPlayerBtn.MouseButton1Click:Connect(function()
-	cycleTpTarget(1)
-end)
-
-Players.PlayerAdded:Connect(refreshTpTargetLabel)
-Players.PlayerRemoving:Connect(function(rem)
-	if selectedTpPlayerName == rem.Name then
-		selectedTpPlayerName = "Nearest"
-	end
-	refreshTpTargetLabel()
-end)
-refreshTpTargetLabel()
-
+addSectionHeader(combatPage, "Teleport & Kill")
 addToggle(combatPage, "Key [K] TP Behind Enemy", keyKTpBehind, function(v)
 	keyKTpBehind = v
 end)
-addToggle(combatPage, "Key [L] Kill Loop (1x)", keyLTpLoop, function(v)
+addToggle(combatPage, "Key [L] TP Kill Loop", keyLTpLoop, function(v)
 	keyLTpLoop = v
 end)
-addActionButton(combatPage, "TP Behind Selected [K]", THEME.bgAction, function()
-	local targetPlayer, aimPos = findSelectedOrNearestEnemyForTP()
+addActionButton(combatPage, "TP Behind Enemy Now [K]", THEME.bgAction, function()
+	local targetPlayer, aimPos = findNearestEnemyForTP()
 	if targetPlayer and aimPos then
 		teleportBehindAndFire(targetPlayer, aimPos)
 	end
 end)
-addActionButton(combatPage, "Kill Loop 1 Round & Return [L]", THEME.bgAction, function()
+addActionButton(combatPage, "TP Kill All (Once)", THEME.bgAction, function()
 	triggerTpKillAllOnce()
 end)
+local _, setTpLoopBtnVisual = addToggle(combatPage, "Auto TP Kill Loop [L]", tpKillActive, function(v)
+	toggleAutoTpLoop(v)
+end)
+updateTpLoopButtonVisual = setTpLoopBtnVisual
 
 addStepControl(combatPage, "TP Back Dist (x0.5)", math.floor(tpBackDistance * 2), 1, 4, 16, function(v)
 	tpBackDistance = v * 0.5
@@ -1414,6 +1318,17 @@ RunService.RenderStepped:Connect(function()
 			fovCircle.Visible = showFov
 			fovCircle.Color = currentLockedPlayer and Color3.fromRGB(255, 65, 65) or THEME.accent
 		end)
+	end
+
+	if tpKillActive and not tpKillAllRunning then
+		local now = os.clock()
+		if (now - lastTpTime) >= tpKillDelay then
+			lastTpTime = now
+			local targetPlayer, aimPos = findNearestEnemyForTP()
+			if targetPlayer and aimPos then
+				teleportBehindAndFire(targetPlayer, aimPos)
+			end
+		end
 	end
 
 	local aimPos = (aimLock or autoFireInFOV or noRecoilEnabled) and resolveTargetPoint() or nil
