@@ -1330,4 +1330,3 @@ RunService.Heartbeat:Connect(function()
 		humanoid.PlatformStand = false
 	end
 end)
-อีกบอกได้เลยครับ
