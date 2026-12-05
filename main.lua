@@ -17,14 +17,11 @@ local HttpService = game:GetService("HttpService")
 local player = Players.LocalPlayer
 local mouse = player:GetMouse()
 
--- สถานะฟีเจอร์ (ปรับให้พร้อมสู้ทันทีเมื่อรัน + ตอบสนองไว + ดักทาง + กันกระสุนลอย)
+-- สถานะฟีเจอร์ (ตัด Prediction และ Anti-Sky Recoil ออก + เพิ่มยิง 1-3 เม็ดแล้วพัก 0.1 วิ)
 local aimLock = true
 local aimTargetMode = "Head" -- "Head", "Neck", "Body"
-local predictionEnabled = true
-local predictionStrength = 1.0 -- 0.0 - 2.0 (1.0 = 100%)
 local noRecoilEnabled = true
-local noRecoilStrength = 0.95 -- 0.0 - 1.0
-local antiSkyRecoilStrength = 1.0 -- 0.0 - 2.0
+local noRecoilStrength = 0.90 -- 0.0 - 1.0
 local wallCheck = true
 local teamCheck = true
 local smoothness = 0.0 -- 0 = หันเล็งทันทีไม่หน่วงเวลา
@@ -33,10 +30,15 @@ local aimTolerance = 55
 
 local autoFireInFOV = true
 local holdFireMode = false
+local burstTapEnabled = true
+local burstShotsCount = 2 -- ปรับได้ 1, 2, 3 เม็ดต่อชุด
+local burstPauseDelay = 0.10 -- ปล่อย/พัก 0.1 วิ ก่อนยิงชุดถัดไป
+local shotsInCurrentBurst = 0
+local burstPauseUntil = 0
+
 local fireRate = 25
 local lastShotTime = 0
 local lastShotClock = 0
-local sustainedShotCount = 0
 local isFiring = false
 local isHoldingMouse = false
 
@@ -223,7 +225,8 @@ local function resetCharacterCollisions(character, state)
 	end
 end
 
-local function getTargetAimPoint(character, mode, applyPrediction)
+-- คืนค่าตำแหน่งจุดเล็งตามโหมด Head / Neck / Body (ไม่มี Prediction / Anti-Sky Recoil)
+local function getTargetAimPoint(character, mode)
 	if not character then
 		return nil, nil
 	end
@@ -238,60 +241,27 @@ local function getTargetAimPoint(character, mode, applyPrediction)
 		return nil, nil
 	end
 
-	local basePos = nil
-	local targetPart = bodyPart
-
 	if mode == "Neck" then
 		if head and head:IsA("BasePart") and bodyPart and bodyPart:IsA("BasePart") then
 			local neckPos = head.Position - Vector3.new(0, head.Size.Y * 0.45, 0)
-			basePos = Vector3.new(bodyPart.Position.X, neckPos.Y, bodyPart.Position.Z)
-			targetPart = head
+			return Vector3.new(bodyPart.Position.X, neckPos.Y, bodyPart.Position.Z), head
 		elseif head and head:IsA("BasePart") then
-			basePos, targetPart = head.Position, head
-		else
-			basePos, targetPart = bodyPart.Position, bodyPart
+			return head.Position, head
 		end
 	elseif mode == "Body" then
 		local centerPart = upperTorso or torso or root
 		if centerPart and centerPart:IsA("BasePart") then
-			basePos, targetPart = centerPart.Position, centerPart
-		end
-	else
-		if head and head:IsA("BasePart") then
-			local refX = bodyPart and bodyPart.Position.X or head.Position.X
-			local refZ = bodyPart and bodyPart.Position.Z or head.Position.Z
-			basePos = Vector3.new(refX, head.Position.Y, refZ)
-			targetPart = head
+			return centerPart.Position, centerPart
 		end
 	end
 
-	if not basePos then
-		basePos, targetPart = bodyPart.Position, bodyPart
+	if head and head:IsA("BasePart") then
+		local refX = bodyPart and bodyPart.Position.X or head.Position.X
+		local refZ = bodyPart and bodyPart.Position.Z or head.Position.Z
+		return Vector3.new(refX, head.Position.Y, refZ), head
 	end
 
-	if applyPrediction and predictionEnabled and predictionStrength > 0 then
-		local velPart = root or targetPart
-		local velocity = velPart and velPart.AssemblyLinearVelocity or Vector3.zero
-		local horizontalVel = Vector3.new(velocity.X, velocity.Y * 0.25, velocity.Z)
-
-		if horizontalVel.Magnitude > 0.5 then
-			local camera = workspace.CurrentCamera
-			local dist = camera and (basePos - camera.CFrame.Position).Magnitude or 40
-			local leadTime = math.clamp((dist / 420) + 0.025, 0.025, 0.18) * predictionStrength
-			basePos = basePos + (horizontalVel * leadTime)
-		end
-	end
-
-	if noRecoilEnabled and antiSkyRecoilStrength > 0 then
-		local sinceShot = os.clock() - lastShotClock
-		if (sinceShot <= 0.22 or isHoldingMouse) and sustainedShotCount > 0 then
-			local stackFactor = math.clamp(sustainedShotCount / 6, 0.2, 1.0)
-			local dropStuds = (0.14 + (stackFactor * 0.30)) * antiSkyRecoilStrength * math.max(noRecoilStrength, 0.35)
-			basePos = basePos - Vector3.new(0, dropStuds, 0)
-		end
-	end
-
-	return basePos, targetPart
+	return bodyPart.Position, bodyPart
 end
 
 local function isTargetVisible(targetCharacter, aimPos, refPart)
@@ -359,7 +329,7 @@ local function isValidTargetPlayer(targetPlayer, maxRadius, ignoreFovAndWall)
 		return nil, nil, math.huge
 	end
 
-	local aimPos, refPart = getTargetAimPoint(character, aimTargetMode, not ignoreFovAndWall)
+	local aimPos, refPart = getTargetAimPoint(character, aimTargetMode)
 	if not aimPos then
 		return nil, nil, math.huge
 	end
@@ -511,9 +481,6 @@ local function setHoldFireState(active)
 		return
 	end
 	isHoldingMouse = active
-	if not active then
-		sustainedShotCount = 0
-	end
 
 	if type(mouse1press) == "function" and type(mouse1release) == "function" then
 		pcall(function()
@@ -531,13 +498,15 @@ local function triggerShotNow()
 		return
 	end
 	isFiring = true
-	local now = os.clock()
-	if (now - lastShotClock) <= 0.25 then
-		sustainedShotCount = math.min(sustainedShotCount + 1, 12)
-	else
-		sustainedShotCount = 1
+	lastShotClock = os.clock()
+
+	if burstTapEnabled then
+		shotsInCurrentBurst += 1
+		if shotsInCurrentBurst >= burstShotsCount then
+			shotsInCurrentBurst = 0
+			burstPauseUntil = lastShotClock + burstPauseDelay
+		end
 	end
-	lastShotClock = now
 
 	local character = player.Character
 	local tool = character and character:FindFirstChildOfClass("Tool")
@@ -547,7 +516,7 @@ local function triggerShotNow()
 		end)
 	end
 
-	if holdFireMode then
+	if holdFireMode and not burstTapEnabled then
 		setHoldFireState(true)
 	elseif type(mouse1press) == "function" and type(mouse1release) == "function" then
 		pcall(function()
@@ -616,7 +585,7 @@ local function triggerTpKillSelectedAndReturn()
 				break
 			end
 
-			local aimPos = select(1, getTargetAimPoint(char, aimTargetMode, false)) or root.Position
+			local aimPos = select(1, getTargetAimPoint(char, aimTargetMode)) or root.Position
 			if not positionBehindAndAim(targetPlayer, aimPos) then
 				break
 			end
@@ -657,7 +626,7 @@ local function teleportBehindAndFire(targetPlayer, aimPos)
 			if not enemyHum or enemyHum.Health <= 0 then
 				break
 			end
-			local curAimPos = select(1, getTargetAimPoint(targetPlayer.Character, aimTargetMode, false)) or aimPos
+			local curAimPos = select(1, getTargetAimPoint(targetPlayer.Character, aimTargetMode)) or aimPos
 			if not positionBehindAndAim(targetPlayer, curAimPos) then
 				break
 			end
@@ -898,7 +867,7 @@ contentHolder.Parent = mainFrame
 
 local contentCorner = Instance.new("UICorner")
 contentCorner.CornerRadius = UDim.new(0, 8)
-contentCorner.Parent = contentHolder
+contentHolder.Parent = contentHolder
 
 local pages = {}
 local tabButtons = {}
@@ -1009,7 +978,7 @@ local function addActionButton(parent, text, bgColor, callback)
 	return btn
 end
 
-local function addStepControl(parent, labelText, initialVal, stepVal, minVal, maxVal, callback)
+local function addStepControl(parent, labelText, initialVal, stepVal, minVal, maxVal, callback, formatter)
 	local currentVal = initialVal
 	local row = Instance.new("Frame")
 	row.Size = UDim2.new(1, 0, 0, 34)
@@ -1032,6 +1001,13 @@ local function addStepControl(parent, labelText, initialVal, stepVal, minVal, ma
 	minusBtn.BorderSizePixel = 0
 	minusBtn.Parent = row
 
+	local function formatDisplay(val)
+		if formatter then
+			return labelText .. ": " .. formatter(val)
+		end
+		return labelText .. ": " .. tostring(val)
+	end
+
 	local infoLabel = Instance.new("TextLabel")
 	infoLabel.Size = UDim2.new(1, -68, 1, 0)
 	infoLabel.Position = UDim2.new(0, 34, 0, 0)
@@ -1039,7 +1015,7 @@ local function addStepControl(parent, labelText, initialVal, stepVal, minVal, ma
 	infoLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
 	infoLabel.Font = Enum.Font.GothamSemibold
 	infoLabel.TextSize = 13
-	infoLabel.Text = labelText .. ": " .. tostring(currentVal)
+	infoLabel.Text = formatDisplay(currentVal)
 	infoLabel.Parent = row
 
 	local plusBtn = Instance.new("TextButton")
@@ -1055,7 +1031,7 @@ local function addStepControl(parent, labelText, initialVal, stepVal, minVal, ma
 
 	local function updateVal(newVal)
 		currentVal = math.clamp(newVal, minVal, maxVal)
-		infoLabel.Text = labelText .. ": " .. tostring(currentVal)
+		infoLabel.Text = formatDisplay(currentVal)
 		callback(currentVal)
 	end
 
@@ -1084,7 +1060,7 @@ infoBox.TextColor3 = Color3.fromRGB(215, 225, 235)
 infoBox.Font = Enum.Font.Gotham
 infoBox.TextSize = 12
 infoBox.TextWrapped = true
-infoBox.Text = "SECRET HUB v2.9\n- สั่งฆ่าผู้เล่นอื่นให้ตายทันทีจากฝั่ง Client ไม่ได้ ขึ้นกับกลไกดาเมจของเกม\n- กด K: วาร์ปหลังศัตรู + ยิงรัว | กด L: เก็บ 1 รอบแล้วกลับที่เดิม\n- ใช้ Server Hop ในแท็บ Settings เพื่อย้ายห้องเมื่อเจอโปร"
+infoBox.Text = "SECRET HUB v2.9\n- ตัด Prediction และ Anti-Sky Recoil ออกแล้ว\n- ยิงทีละ 1-3 เม็ด แล้วปล่อยพัก 0.1s ก่อนยิงชุดถัดไป\n- กด K: วาร์ปหลังศัตรู + ยิงรัว | กด L: เก็บ 1 รอบแล้วกลับที่เดิม"
 infoBox.Parent = mainPage
 
 local infoCorner = Instance.new("UICorner")
@@ -1156,11 +1132,26 @@ refreshAimPartButtons = function()
 	end
 end
 
-addToggle(combatPage, "Prediction (Strafe Lead)", predictionEnabled, function(v)
-	predictionEnabled = v
+addToggle(combatPage, "Burst Tap (1-3 + Pause)", burstTapEnabled, function(v)
+	burstTapEnabled = v
+	shotsInCurrentBurst = 0
+	burstPauseUntil = 0
+	if v and isHoldingMouse then
+		setHoldFireState(false)
+	end
 end)
-addStepControl(combatPage, "Prediction Strength (%)", math.floor(predictionStrength * 100), 10, 0, 200, function(v)
-	predictionStrength = v / 100
+
+addStepControl(combatPage, "Burst Shots (1-3)", burstShotsCount, 1, 1, 3, function(v)
+	burstShotsCount = v
+	shotsInCurrentBurst = 0
+end, function(v)
+	return tostring(v) .. " เม็ด"
+end)
+
+addStepControl(combatPage, "Burst Pause", math.floor(burstPauseDelay * 100), 5, 5, 100, function(v)
+	burstPauseDelay = v / 100
+end, function(v)
+	return string.format("%.2fs", v / 100)
 end)
 
 local selectTpBtn = addActionButton(combatPage, "TP Target: None", Color3.fromRGB(48, 118, 148), function()
@@ -1191,9 +1182,6 @@ addToggle(combatPage, "No Recoil", noRecoilEnabled, function(v)
 end)
 addStepControl(combatPage, "No Recoil Strength (%)", math.floor(noRecoilStrength * 100), 5, 0, 100, function(v)
 	noRecoilStrength = v / 100
-end)
-addStepControl(combatPage, "Anti-Sky Recoil (%)", math.floor(antiSkyRecoilStrength * 100), 10, 0, 200, function(v)
-	antiSkyRecoilStrength = v / 100
 end)
 addToggle(combatPage, "Wall Check", wallCheck, function(v)
 	wallCheck = v
@@ -1422,8 +1410,11 @@ RunService.RenderStepped:Connect(function()
 		end
 	end
 
+	local now = os.clock()
+	local inBurstPause = burstTapEnabled and (now < burstPauseUntil)
+
 	local shouldFire = false
-	if autoFireInFOV and aimPos and onScreen and targetScreenPos and targetScreenPos.Z > 0 then
+	if autoFireInFOV and not inBurstPause and aimPos and onScreen and targetScreenPos and targetScreenPos.Z > 0 then
 		local aimError = (Vector2.new(targetScreenPos.X, targetScreenPos.Y) - center).Magnitude
 		if aimLock or aimError <= aimTolerance then
 			shouldFire = true
@@ -1432,7 +1423,6 @@ RunService.RenderStepped:Connect(function()
 
 	if shouldFire and fireRate > 0 then
 		local interval = 1 / fireRate
-		local now = os.clock()
 		if (now - lastShotTime) >= interval then
 			lastShotTime = now
 			task.spawn(triggerShotNow)
