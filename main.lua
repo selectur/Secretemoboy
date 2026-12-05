@@ -11,31 +11,24 @@ local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UIS = game:GetService("UserInputService")
 local CoreGui = game:GetService("CoreGui")
-local TeleportService = game:GetService("TeleportService")
-local HttpService = game:GetService("HttpService")
 
 local player = Players.LocalPlayer
+local mouse = player:GetMouse()
 
--- สถานะฟีเจอร์ (ไม่มี Prediction / Anti-Sky Recoil + ยิง 1-3 เม็ดแล้วพัก 0.10s)
-local aimLock = true
+-- สถานะฟีเจอร์
+local aimLock = false
 local aimTargetMode = "Head" -- "Head", "Neck", "Body"
-local noRecoilEnabled = true
-local noRecoilStrength = 0.90 -- 0.0 - 1.0
+local noRecoilEnabled = false
+local noRecoilStrength = 0.85 -- 0.0 - 1.0
 local wallCheck = true
 local teamCheck = true
-local smoothness = 0.0 -- 0 = หันเล็งทันทีไม่หน่วงเวลา
+local smoothness = 0.12
 local mouseAssist = false
-local aimTolerance = 55
+local aimTolerance = 28
 
 local autoFireInFOV = true
 local holdFireMode = false
-local burstTapEnabled = true
-local burstShotsCount = 2 -- ปรับได้ 1, 2, 3 เม็ดต่อชุด
-local burstPauseDelay = 0.10 -- ปล่อย/พัก 0.1 วิ ก่อนยิงชุดถัดไป
-local shotsInCurrentBurst = 0
-local burstPauseUntil = 0
-
-local fireRate = 25
+local fireRate = 14
 local lastShotTime = 0
 local lastShotClock = 0
 local isFiring = false
@@ -43,19 +36,15 @@ local isHoldingMouse = false
 
 local keyKTpBehind = true
 local keyLTpLoop = true
-local tpBackDistance = 3.0
-local tpBurstShots = 6
+local tpBackDistance = 3.2
+local tpBurstShots = 4
 local tpKillActive = false
 local tpKillAllRunning = false
-local tpKillSelectedRunning = false
-local tpKillDelay = 0.08
+local tpKillDelay = 0.18
+local lastTpTime = 0
 local savedReturnCFrame = nil
 
-local selectedTpPlayer = nil
-local tpPlayerCandidates = {}
-local tpPlayerIndex = 0
-
-local fovSize = 240
+local fovSize = 150
 local showFov = true
 
 local espCharacter = true
@@ -64,7 +53,7 @@ local espTeamCheck = true
 
 local godModeEnabled = false
 local speedEnabled = false
-local walkSpeedValue = 36
+local walkSpeedValue = 28
 
 local flying = false
 local noclip = false
@@ -73,97 +62,12 @@ local wasFlying = false
 local wasNoclip = false
 
 local currentLockedPlayer = nil
-local skippedPlayers = {}
 
 local toggleAutoTpLoop
 local updateTpLoopButtonVisual
 local refreshAimPartButtons
-local updateSelectedTpPlayerButton
-local cycleSelectedTpPlayer
 
-local function applyWalkSpeed(character, humanoid, root)
-	if not speedEnabled or not humanoid then
-		return
-	end
-
-	pcall(function()
-		humanoid.WalkSpeed = walkSpeedValue
-	end)
-
-	if root and not flying and humanoid.MoveDirection.Magnitude > 0.05 then
-		local moveDir = humanoid.MoveDirection.Unit
-		local currentHorizVel = Vector3.new(root.AssemblyLinearVelocity.X, 0, root.AssemblyLinearVelocity.Z)
-		if currentHorizVel.Magnitude < (walkSpeedValue * 0.85) then
-			pcall(function()
-				root.AssemblyLinearVelocity = Vector3.new(
-					moveDir.X * walkSpeedValue,
-					root.AssemblyLinearVelocity.Y,
-					moveDir.Z * walkSpeedValue
-				)
-			end)
-		end
-	end
-end
-
-local function isPlayerSkipped(targetPlayer)
-	if not targetPlayer then
-		return false
-	end
-	local expTime = skippedPlayers[targetPlayer]
-	if not expTime then
-		return false
-	end
-	if os.clock() >= expTime then
-		skippedPlayers[targetPlayer] = nil
-		return false
-	end
-	return true
-end
-
-local function skipCurrentLockedTarget()
-	if currentLockedPlayer then
-		skippedPlayers[currentLockedPlayer] = os.clock() + 4.0
-		currentLockedPlayer = nil
-	end
-end
-
-local function hopToOtherServer()
-	task.spawn(function()
-		local placeId = game.PlaceId
-		local currentJobId = game.JobId
-		local targetServerId = nil
-
-		if game and type(game.HttpGet) == "function" then
-			pcall(function()
-				local url = string.format(
-					"https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100",
-					placeId
-				)
-				local raw = game:HttpGet(url)
-				local data = HttpService:JSONDecode(raw)
-				if data and type(data.data) == "table" then
-					for _, srv in ipairs(data.data) do
-						if srv.id and srv.id ~= currentJobId and (srv.playing or 0) < (srv.maxPlayers or 1) then
-							targetServerId = srv.id
-							break
-						end
-					end
-				end
-			end)
-		end
-
-		if targetServerId then
-			pcall(function()
-				TeleportService:TeleportToPlaceInstance(placeId, targetServerId, player)
-			end)
-		else
-			pcall(function()
-				TeleportService:Teleport(placeId, player)
-			end)
-		end
-	end)
-end
-
+-- Drawing FOV Circle (ถ้า Executor รองรับ)
 local fovCircle
 local drawingOk = false
 if type(Drawing) == "table" and type(Drawing.new) == "function" then
@@ -271,6 +175,7 @@ local function resetCharacterCollisions(character, state)
 	end
 end
 
+-- คืนค่าตำแหน่งจุดเล็ง (Position) และชิ้นส่วนอ้างอิง (BasePart) ตามโหมด Head / Neck / Body
 local function getTargetAimPoint(character, mode)
 	if not character then
 		return nil, nil
@@ -280,32 +185,42 @@ local function getTargetAimPoint(character, mode)
 	local root = character:FindFirstChild("HumanoidRootPart")
 	local upperTorso = character:FindFirstChild("UpperTorso")
 	local torso = character:FindFirstChild("Torso")
-	local bodyPart = root or upperTorso or torso or head
+	local bodyPart = upperTorso or torso or root
+	local refPart = head or bodyPart
 
-	if not bodyPart then
+	if not refPart then
 		return nil, nil
 	end
 
 	if mode == "Neck" then
-		if head and head:IsA("BasePart") and bodyPart and bodyPart:IsA("BasePart") then
-			local neckPos = head.Position - Vector3.new(0, head.Size.Y * 0.45, 0)
-			return Vector3.new(bodyPart.Position.X, neckPos.Y, bodyPart.Position.Z), head
-		elseif head and head:IsA("BasePart") then
-			return head.Position, head
+		local neckJoint = head and head:FindFirstChild("Neck")
+		if neckJoint and neckJoint:IsA("Motor6D") and neckJoint.Part0 then
+			local neckPos = neckJoint.Part0.CFrame:PointToWorldSpace(neckJoint.C0.Position)
+			return neckPos, neckJoint.Part0
 		end
+		if head and bodyPart then
+			local neckPos = head.Position:Lerp(bodyPart.Position, 0.45)
+			return neckPos, head
+		end
+		if head then
+			return head.Position - Vector3.new(0, head.Size.Y * 0.55, 0), head
+		end
+		return bodyPart.Position + Vector3.new(0, (bodyPart.Size.Y * 0.45), 0), bodyPart
 	elseif mode == "Body" then
-		local centerPart = upperTorso or torso or root
-		if centerPart and centerPart:IsA("BasePart") then
-			return centerPart.Position, centerPart
+		if upperTorso and upperTorso:IsA("BasePart") then
+			return upperTorso.Position, upperTorso
+		end
+		if torso and torso:IsA("BasePart") then
+			return torso.Position, torso
+		end
+		if root and root:IsA("BasePart") then
+			return root.Position, root
 		end
 	end
 
 	if head and head:IsA("BasePart") then
-		local refX = bodyPart and bodyPart.Position.X or head.Position.X
-		local refZ = bodyPart and bodyPart.Position.Z or head.Position.Z
-		return Vector3.new(refX, head.Position.Y, refZ), head
+		return head.Position, head
 	end
-
 	return bodyPart.Position, bodyPart
 end
 
@@ -320,8 +235,7 @@ local function isTargetVisible(targetCharacter, aimPos, refPart)
 	end
 
 	local origin = camera.CFrame.Position
-	local checkPos = refPart and refPart.Position or aimPos
-	local direction = checkPos - origin
+	local direction = aimPos - origin
 
 	local rayParams = RaycastParams.new()
 	rayParams.FilterType = Enum.RaycastFilterType.Exclude
@@ -356,9 +270,6 @@ end
 
 local function isValidTargetPlayer(targetPlayer, maxRadius, ignoreFovAndWall)
 	if not targetPlayer or targetPlayer == player then
-		return nil, nil, math.huge
-	end
-	if isPlayerSkipped(targetPlayer) then
 		return nil, nil, math.huge
 	end
 	if teamCheck and isSameTeam(targetPlayer) then
@@ -411,67 +322,9 @@ local function isValidTargetPlayer(targetPlayer, maxRadius, ignoreFovAndWall)
 	return aimPos, refPart, distFromCenter
 end
 
-local function rebuildTpPlayerCandidates(keepCurrent)
-	local list = {}
-	for _, p in ipairs(Players:GetPlayers()) do
-		if p ~= player then
-			table.insert(list, p)
-		end
-	end
-	table.sort(list, function(a, b)
-		return string.lower(a.Name) < string.lower(b.Name)
-	end)
-
-	tpPlayerCandidates = list
-	if #tpPlayerCandidates == 0 then
-		selectedTpPlayer = nil
-		tpPlayerIndex = 0
-		if updateSelectedTpPlayerButton then
-			updateSelectedTpPlayerButton()
-		end
-		return
-	end
-
-	if keepCurrent and selectedTpPlayer then
-		for idx, p in ipairs(tpPlayerCandidates) do
-			if p == selectedTpPlayer then
-				tpPlayerIndex = idx
-				if updateSelectedTpPlayerButton then
-					updateSelectedTpPlayerButton()
-				end
-				return
-			end
-		end
-	end
-
-	tpPlayerIndex = math.clamp(tpPlayerIndex > 0 and tpPlayerIndex or 1, 1, #tpPlayerCandidates)
-	selectedTpPlayer = tpPlayerCandidates[tpPlayerIndex]
-	if updateSelectedTpPlayerButton then
-		updateSelectedTpPlayerButton()
-	end
-end
-
-cycleSelectedTpPlayer = function()
-	rebuildTpPlayerCandidates(true)
-	if #tpPlayerCandidates == 0 then
-		selectedTpPlayer = nil
-		tpPlayerIndex = 0
-		if updateSelectedTpPlayerButton then
-			updateSelectedTpPlayerButton()
-		end
-		return
-	end
-
-	tpPlayerIndex = (tpPlayerIndex % #tpPlayerCandidates) + 1
-	selectedTpPlayer = tpPlayerCandidates[tpPlayerIndex]
-	if updateSelectedTpPlayerButton then
-		updateSelectedTpPlayerButton()
-	end
-end
-
 local function resolveTargetPoint()
 	if currentLockedPlayer then
-		local stickyPos, stickyPart = isValidTargetPlayer(currentLockedPlayer, fovSize * 1.4, false)
+		local stickyPos, stickyPart = isValidTargetPlayer(currentLockedPlayer, fovSize * 1.35, false)
 		if stickyPos then
 			return stickyPos, stickyPart
 		else
@@ -548,14 +401,6 @@ local function triggerShotNow()
 	isFiring = true
 	lastShotClock = os.clock()
 
-	if burstTapEnabled then
-		shotsInCurrentBurst += 1
-		if shotsInCurrentBurst >= burstShotsCount then
-			shotsInCurrentBurst = 0
-			burstPauseUntil = lastShotClock + burstPauseDelay
-		end
-	end
-
 	local character = player.Character
 	local tool = character and character:FindFirstChildOfClass("Tool")
 	if tool then
@@ -564,12 +409,12 @@ local function triggerShotNow()
 		end)
 	end
 
-	if holdFireMode and not burstTapEnabled then
+	if holdFireMode then
 		setHoldFireState(true)
 	elseif type(mouse1press) == "function" and type(mouse1release) == "function" then
 		pcall(function()
 			mouse1press()
-			task.wait(0.01)
+			task.wait(0.02)
 			mouse1release()
 		end)
 	elseif type(mouse1click) == "function" then
@@ -602,64 +447,6 @@ local function positionBehindAndAim(targetPlayer, aimPos)
 	return true
 end
 
-local function triggerTpKillSelectedAndReturn()
-	if tpKillSelectedRunning then
-		return
-	end
-	rebuildTpPlayerCandidates(true)
-	local targetPlayer = selectedTpPlayer
-	if not targetPlayer or targetPlayer == player then
-		return
-	end
-
-	tpKillSelectedRunning = true
-	currentLockedPlayer = targetPlayer
-
-	task.spawn(function()
-		local myRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
-		local returnCFrame = myRoot and myRoot.CFrame or nil
-		local stepDelay = math.clamp(1 / math.max(fireRate, 1), 0.02, 0.1)
-		local startClock = os.clock()
-		local maxShots = math.max(tpBurstShots * 3, 12)
-
-		for _ = 1, maxShots do
-			if (os.clock() - startClock) > 2.0 then
-				break
-			end
-			local char = targetPlayer.Character
-			local hum = char and char:FindFirstChildOfClass("Humanoid")
-			local root = char and char:FindFirstChild("HumanoidRootPart")
-			if not char or not hum or hum.Health <= 0 or not root then
-				break
-			end
-
-			local aimPos = select(1, getTargetAimPoint(char, aimTargetMode)) or root.Position
-			if not positionBehindAndAim(targetPlayer, aimPos) then
-				break
-			end
-			triggerShotNow()
-			task.wait(stepDelay)
-		end
-
-		if holdFireMode then
-			setHoldFireState(false)
-		end
-		if currentLockedPlayer == targetPlayer then
-			currentLockedPlayer = nil
-		end
-
-		local curRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
-		if returnCFrame and curRoot then
-			pcall(function()
-				curRoot.CFrame = returnCFrame
-				curRoot.AssemblyLinearVelocity = Vector3.zero
-			end)
-		end
-
-		tpKillSelectedRunning = false
-	end)
-end
-
 local function teleportBehindAndFire(targetPlayer, aimPos)
 	local enemyHum = targetPlayer and targetPlayer.Character and targetPlayer.Character:FindFirstChildOfClass("Humanoid")
 	if not enemyHum or not aimPos then
@@ -669,7 +456,7 @@ local function teleportBehindAndFire(targetPlayer, aimPos)
 	currentLockedPlayer = targetPlayer
 
 	task.spawn(function()
-		local stepDelay = math.clamp(1 / math.max(fireRate, 1), 0.02, 0.12)
+		local stepDelay = math.clamp(1 / math.max(fireRate, 1), 0.035, 0.16)
 		for _ = 1, tpBurstShots do
 			if not enemyHum or enemyHum.Health <= 0 then
 				break
@@ -687,30 +474,28 @@ local function teleportBehindAndFire(targetPlayer, aimPos)
 	end)
 end
 
-local function triggerTpKillOneCycle()
+-- ฟังก์ชันแยก: ไล่เก็บศัตรูทีละตัวจนหมดในรอบเดียว (ไม่ลูปซ้ำรอบใหม่)
+local function triggerTpKillAllOnce()
 	if tpKillAllRunning then
 		return
 	end
 	tpKillAllRunning = true
-	tpKillActive = true
-	if updateTpLoopButtonVisual then
-		updateTpLoopButtonVisual(true)
-	end
 
 	task.spawn(function()
 		local myRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
-		local returnCFrame = savedReturnCFrame or (myRoot and myRoot.CFrame or nil)
-		local stepDelay = math.clamp(1 / math.max(fireRate, 1), 0.02, 0.1)
+		local returnCFrame = myRoot and myRoot.CFrame or nil
+		local stepDelay = math.clamp(1 / math.max(fireRate, 1), 0.035, 0.15)
 
-		local roundTargets = {}
+		-- เก็บรายชื่อเป้าหมายที่ยังมีชีวิต ณ ตอนกดรอบนี้
+		local queue = {}
 		for _, p in ipairs(Players:GetPlayers()) do
 			local aimPos = isValidTargetPlayer(p, math.huge, true)
 			if aimPos then
-				table.insert(roundTargets, p)
+				table.insert(queue, p)
 			end
 		end
 
-		for _, targetPlayer in ipairs(roundTargets) do
+		for _, targetPlayer in ipairs(queue) do
 			currentLockedPlayer = targetPlayer
 
 			local startWait = os.clock()
@@ -720,7 +505,7 @@ local function triggerTpKillOneCycle()
 				if not aimPos or not enemyHum or enemyHum.Health <= 0 then
 					break
 				end
-				if (os.clock() - startWait) > 1.5 then
+				if (os.clock() - startWait) > 1.8 then
 					break
 				end
 
@@ -731,15 +516,13 @@ local function triggerTpKillOneCycle()
 				task.wait(stepDelay)
 			end
 
-			task.wait(math.max(tpKillDelay, 0.04))
+			task.wait(math.max(tpKillDelay, 0.08))
 		end
 
 		if holdFireMode then
 			setHoldFireState(false)
 		end
 		currentLockedPlayer = nil
-		savedReturnCFrame = nil
-
 		local curRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
 		if returnCFrame and curRoot then
 			pcall(function()
@@ -748,40 +531,30 @@ local function triggerTpKillOneCycle()
 			end)
 		end
 
-		tpKillActive = false
 		tpKillAllRunning = false
-		if updateTpLoopButtonVisual then
-			updateTpLoopButtonVisual(false)
-		end
 	end)
 end
 
 toggleAutoTpLoop = function(state)
-	if state then
-		local myRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
-		if myRoot and not savedReturnCFrame then
-			savedReturnCFrame = myRoot.CFrame
-		end
-		triggerTpKillOneCycle()
-	else
-		tpKillActive = false
-		if holdFireMode then
-			setHoldFireState(false)
-		end
-		local curRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
-		if savedReturnCFrame and curRoot then
-			pcall(function()
-				curRoot.CFrame = savedReturnCFrame
-				curRoot.AssemblyLinearVelocity = Vector3.zero
-			end)
-			savedReturnCFrame = nil
-		end
-		if updateTpLoopButtonVisual then
-			updateTpLoopButtonVisual(false)
-		end
+	tpKillActive = state
+	local myRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+	if tpKillActive and myRoot then
+		savedReturnCFrame = myRoot.CFrame
+	elseif not tpKillActive and savedReturnCFrame and myRoot then
+		pcall(function()
+			myRoot.CFrame = savedReturnCFrame
+		end)
+		savedReturnCFrame = nil
+	end
+	if not tpKillActive and holdFireMode then
+		setHoldFireState(false)
+	end
+	if updateTpLoopButtonVisual then
+		updateTpLoopButtonVisual(tpKillActive)
 	end
 end
 
+-- สร้าง ScreenGui หลัก
 local screenGui = Instance.new("ScreenGui")
 screenGui.Name = "SecretHubNativeUI"
 screenGui.ResetOnSpawn = false
@@ -795,6 +568,7 @@ if not parentOk or not screenGui.Parent then
 end
 _G.SECRET_HUB_GUI = screenGui
 
+-- ปุ่มเปิด/ปิดหน้าต่างลอย
 local openBtn = Instance.new("TextButton")
 openBtn.Name = "OpenToggleButton"
 openBtn.Size = UDim2.new(0, 110, 0, 34)
@@ -811,6 +585,7 @@ local openCorner = Instance.new("UICorner")
 openCorner.CornerRadius = UDim.new(0, 8)
 openCorner.Parent = openBtn
 
+-- กรอบหน้าต่างหลัก
 local mainFrame = Instance.new("Frame")
 mainFrame.Name = "MainFrame"
 mainFrame.Size = UDim2.new(0, 470, 0, 325)
@@ -825,6 +600,7 @@ local mainCorner = Instance.new("UICorner")
 mainCorner.CornerRadius = UDim.new(0, 10)
 mainCorner.Parent = mainFrame
 
+-- แถบหัวข้อ
 local topBar = Instance.new("Frame")
 topBar.Size = UDim2.new(1, 0, 0, 38)
 topBar.BackgroundColor3 = Color3.fromRGB(28, 31, 40)
@@ -885,6 +661,7 @@ UIS.InputBegan:Connect(function(input, processed)
 	end
 end)
 
+-- แถบแท็บซ้าย
 local tabList = Instance.new("Frame")
 tabList.Size = UDim2.new(0, 115, 1, -46)
 tabList.Position = UDim2.new(0, 8, 0, 42)
@@ -906,6 +683,7 @@ tabPad.PaddingLeft = UDim.new(0, 8)
 tabPad.PaddingRight = UDim.new(0, 8)
 tabPad.Parent = tabList
 
+-- พื้นที่เนื้อหาขวา
 local contentHolder = Instance.new("Frame")
 contentHolder.Size = UDim2.new(1, -135, 1, -46)
 contentHolder.Position = UDim2.new(0, 129, 0, 42)
@@ -1026,7 +804,7 @@ local function addActionButton(parent, text, bgColor, callback)
 	return btn
 end
 
-local function addStepControl(parent, labelText, initialVal, stepVal, minVal, maxVal, callback, formatter)
+local function addStepControl(parent, labelText, initialVal, stepVal, minVal, maxVal, callback)
 	local currentVal = initialVal
 	local row = Instance.new("Frame")
 	row.Size = UDim2.new(1, 0, 0, 34)
@@ -1049,13 +827,6 @@ local function addStepControl(parent, labelText, initialVal, stepVal, minVal, ma
 	minusBtn.BorderSizePixel = 0
 	minusBtn.Parent = row
 
-	local function formatDisplay(val)
-		if formatter then
-			return labelText .. ": " .. formatter(val)
-		end
-		return labelText .. ": " .. tostring(val)
-	end
-
 	local infoLabel = Instance.new("TextLabel")
 	infoLabel.Size = UDim2.new(1, -68, 1, 0)
 	infoLabel.Position = UDim2.new(0, 34, 0, 0)
@@ -1063,7 +834,7 @@ local function addStepControl(parent, labelText, initialVal, stepVal, minVal, ma
 	infoLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
 	infoLabel.Font = Enum.Font.GothamSemibold
 	infoLabel.TextSize = 13
-	infoLabel.Text = formatDisplay(currentVal)
+	infoLabel.Text = labelText .. ": " .. tostring(currentVal)
 	infoLabel.Parent = row
 
 	local plusBtn = Instance.new("TextButton")
@@ -1079,7 +850,7 @@ local function addStepControl(parent, labelText, initialVal, stepVal, minVal, ma
 
 	local function updateVal(newVal)
 		currentVal = math.clamp(newVal, minVal, maxVal)
-		infoLabel.Text = formatDisplay(currentVal)
+		infoLabel.Text = labelText .. ": " .. tostring(currentVal)
 		callback(currentVal)
 	end
 
@@ -1091,16 +862,19 @@ local function addStepControl(parent, labelText, initialVal, stepVal, minVal, ma
 	end)
 end
 
+-- สร้างหน้าแต่ละแท็บ
 local mainPage = createPage("Main")
 local combatPage = createPage("Combat")
 local visualPage = createPage("Visual")
 local movePage = createPage("Movement")
 local settingsPage = createPage("Settings")
 
+-- เปิดหน้า Main เป็นค่าเริ่มต้น
 mainPage.Visible = true
 tabButtons["Main"].BackgroundColor3 = Color3.fromRGB(0, 175, 120)
 tabButtons["Main"].TextColor3 = Color3.fromRGB(15, 20, 18)
 
+-- เนื้อหาแท็บ Main
 local infoBox = Instance.new("TextLabel")
 infoBox.Size = UDim2.new(1, 0, 0, 92)
 infoBox.BackgroundColor3 = Color3.fromRGB(33, 37, 48)
@@ -1108,13 +882,14 @@ infoBox.TextColor3 = Color3.fromRGB(215, 225, 235)
 infoBox.Font = Enum.Font.Gotham
 infoBox.TextSize = 12
 infoBox.TextWrapped = true
-infoBox.Text = "SECRET HUB v2.9\n- อัปเดตระบบ Speed / WalkSpeed ให้ดันความเร็วต่อเนื่องแล้ว\n- กด Skip Locked Target ใน Combat หากเจอตัวเหลืองที่ยิงไม่เข้า\n- กด K: วาร์ปหลังศัตรู + ยิงรัว | กด L: เก็บ 1 รอบแล้วกลับที่เดิม"
+infoBox.Text = "SECRET HUB v2.4\n- กด K: วาร์ปหลังศัตรู + ยิงรัว | กด L: สลับ TP Kill Loop\n- แยกปุ่ม Aim Head / Aim Neck / Aim Body + No Recoil\n- WalkSpeed: 1 - 100 | FOV: 1 - 1000"
 infoBox.Parent = mainPage
 
 local infoCorner = Instance.new("UICorner")
 infoCorner.CornerRadius = UDim.new(0, 6)
 infoCorner.Parent = infoBox
 
+-- เนื้อหาแท็บ Combat
 addToggle(combatPage, "Aimlock", aimLock, function(v)
 	aimLock = v
 	if not v then
@@ -1125,12 +900,8 @@ addToggle(combatPage, "Aimlock", aimLock, function(v)
 	end
 end)
 
-addActionButton(combatPage, "Skip Locked Target (4s)", Color3.fromRGB(165, 115, 35), function()
-	skipCurrentLockedTarget()
-end)
-
 local setAimHeadVisual, setAimNeckVisual, setAimBodyVisual
-local _, fHead = addToggle(combatPage, "Aim Head", aimLock and aimTargetMode == "Head", function(v)
+local _, fHead = addToggle(combatPage, "Aim Head", aimTargetMode == "Head", function(v)
 	if v then
 		aimTargetMode = "Head"
 		aimLock = true
@@ -1144,7 +915,7 @@ local _, fHead = addToggle(combatPage, "Aim Head", aimLock and aimTargetMode == 
 end)
 setAimHeadVisual = fHead
 
-local _, fNeck = addToggle(combatPage, "Aim Neck", aimLock and aimTargetMode == "Neck", function(v)
+local _, fNeck = addToggle(combatPage, "Aim Neck", aimTargetMode == "Neck", function(v)
 	if v then
 		aimTargetMode = "Neck"
 		aimLock = true
@@ -1158,7 +929,7 @@ local _, fNeck = addToggle(combatPage, "Aim Neck", aimLock and aimTargetMode == 
 end)
 setAimNeckVisual = fNeck
 
-local _, fBody = addToggle(combatPage, "Aim Body", aimLock and aimTargetMode == "Body", function(v)
+local _, fBody = addToggle(combatPage, "Aim Body", aimTargetMode == "Body", function(v)
 	if v then
 		aimTargetMode = "Body"
 		aimLock = true
@@ -1184,51 +955,6 @@ refreshAimPartButtons = function()
 	end
 end
 
-addToggle(combatPage, "Burst Tap (1-3 + Pause)", burstTapEnabled, function(v)
-	burstTapEnabled = v
-	shotsInCurrentBurst = 0
-	burstPauseUntil = 0
-	if v and isHoldingMouse then
-		setHoldFireState(false)
-	end
-end)
-
-addStepControl(combatPage, "Burst Shots (1-3)", burstShotsCount, 1, 1, 3, function(v)
-	burstShotsCount = v
-	shotsInCurrentBurst = 0
-end, function(v)
-	return tostring(v) .. " เม็ด"
-end)
-
-addStepControl(combatPage, "Burst Pause", math.floor(burstPauseDelay * 100), 5, 5, 100, function(v)
-	burstPauseDelay = v / 100
-end, function(v)
-	return string.format("%.2fs", v / 100)
-end)
-
-local selectTpBtn = addActionButton(combatPage, "TP Target: None", Color3.fromRGB(48, 118, 148), function()
-	cycleSelectedTpPlayer()
-end)
-
-updateSelectedTpPlayerButton = function()
-	if not selectTpBtn then
-		return
-	end
-	if selectedTpPlayer and selectedTpPlayer.Parent then
-		selectTpBtn.Text = "TP Target: " .. selectedTpPlayer.Name
-	else
-		selectTpBtn.Text = "TP Target: None"
-	end
-end
-
-addActionButton(combatPage, "Refresh TP Players", Color3.fromRGB(64, 74, 96), function()
-	rebuildTpPlayerCandidates(true)
-end)
-
-addActionButton(combatPage, "TP Kill Selected & Return", Color3.fromRGB(190, 58, 78), function()
-	triggerTpKillSelectedAndReturn()
-end)
-
 addToggle(combatPage, "No Recoil", noRecoilEnabled, function(v)
 	noRecoilEnabled = v
 end)
@@ -1253,7 +979,7 @@ end)
 addToggle(combatPage, "Key [K] TP Behind Enemy", keyKTpBehind, function(v)
 	keyKTpBehind = v
 end)
-addToggle(combatPage, "Key [L] TP 1 Round", keyLTpLoop, function(v)
+addToggle(combatPage, "Key [L] TP Kill Loop", keyLTpLoop, function(v)
 	keyLTpLoop = v
 end)
 addActionButton(combatPage, "TP Behind Enemy Now [K]", Color3.fromRGB(185, 70, 55), function()
@@ -1263,9 +989,9 @@ addActionButton(combatPage, "TP Behind Enemy Now [K]", Color3.fromRGB(185, 70, 5
 	end
 end)
 addActionButton(combatPage, "TP Kill All (Once / No Loop)", Color3.fromRGB(145, 52, 130), function()
-	triggerTpKillOneCycle()
+	triggerTpKillAllOnce()
 end)
-local _, setTpLoopBtnVisual = addToggle(combatPage, "TP Kill 1 Round [L]", tpKillActive, function(v)
+local _, setTpLoopBtnVisual = addToggle(combatPage, "Auto TP Kill Loop [L]", tpKillActive, function(v)
 	toggleAutoTpLoop(v)
 end)
 updateTpLoopButtonVisual = setTpLoopBtnVisual
@@ -1288,13 +1014,14 @@ end)
 addStepControl(combatPage, "Smoothness (%)", math.floor(smoothness * 100), 5, 0, 80, function(v)
 	smoothness = v / 100
 end)
-addStepControl(combatPage, "Aim Tolerance (px)", aimTolerance, 2, 6, 90, function(v)
+addStepControl(combatPage, "Aim Tolerance (px)", aimTolerance, 2, 6, 80, function(v)
 	aimTolerance = v
 end)
-addStepControl(combatPage, "TP Step Delay (x0.05s)", math.floor(tpKillDelay * 20), 1, 2, 20, function(v)
+addStepControl(combatPage, "TP Loop Delay (x0.05s)", math.floor(tpKillDelay * 20), 1, 2, 20, function(v)
 	tpKillDelay = v * 0.05
 end)
 
+-- เนื้อหาแท็บ Visual
 addToggle(visualPage, "Show FOV", showFov, function(v)
 	showFov = v
 	if drawingOk and fovCircle then
@@ -1321,6 +1048,7 @@ addToggle(visualPage, "ESP Team Check", espTeamCheck, function(v)
 	espTeamCheck = v
 end)
 
+-- เนื้อหาแท็บ Movement
 addToggle(movePage, "God / Anti-Down", godModeEnabled, function(v)
 	godModeEnabled = v
 	local humanoid = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
@@ -1339,24 +1067,16 @@ addToggle(movePage, "God / Anti-Down", godModeEnabled, function(v)
 end)
 addToggle(movePage, "Speed", speedEnabled, function(v)
 	speedEnabled = v
-	local char = player.Character
-	local humanoid = char and char:FindFirstChildOfClass("Humanoid")
-	local root = char and char:FindFirstChild("HumanoidRootPart")
-	if humanoid and v then
-		applyWalkSpeed(char, humanoid, root)
-	elseif humanoid and not v then
-		pcall(function()
-			humanoid.WalkSpeed = 16
-		end)
+	local humanoid = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+	if humanoid and not v then
+		humanoid.WalkSpeed = 16
 	end
 end)
-addStepControl(movePage, "WalkSpeed (1-150)", walkSpeedValue, 4, 1, 150, function(v)
+addStepControl(movePage, "WalkSpeed (1-100)", walkSpeedValue, 2, 1, 100, function(v)
 	walkSpeedValue = v
-	local char = player.Character
-	local humanoid = char and char:FindFirstChildOfClass("Humanoid")
-	local root = char and char:FindFirstChild("HumanoidRootPart")
+	local humanoid = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
 	if humanoid and speedEnabled then
-		applyWalkSpeed(char, humanoid, root)
+		humanoid.WalkSpeed = walkSpeedValue
 	end
 end)
 addToggle(movePage, "Fly", flying, function(v)
@@ -1385,10 +1105,7 @@ addToggle(movePage, "Noclip", noclip, function(v)
 	wasNoclip = noclip
 end)
 
-addActionButton(settingsPage, "Server Hop (ย้ายห้องหนีโปร)", Color3.fromRGB(45, 125, 155), function()
-	hopToOtherServer()
-end)
-
+-- เนื้อหาแท็บ Settings
 local resetBtn = Instance.new("TextButton")
 resetBtn.Size = UDim2.new(1, 0, 0, 34)
 resetBtn.BackgroundColor3 = Color3.fromRGB(165, 55, 65)
@@ -1409,35 +1126,17 @@ resetBtn.MouseButton1Click:Connect(function()
 	end
 end)
 
-rebuildTpPlayerCandidates(false)
-
-Players.PlayerAdded:Connect(function()
-	rebuildTpPlayerCandidates(true)
-end)
-
 Players.PlayerRemoving:Connect(function(removedPlayer)
 	if currentLockedPlayer == removedPlayer then
 		currentLockedPlayer = nil
 	end
-	if selectedTpPlayer == removedPlayer then
-		selectedTpPlayer = nil
-	end
-	skippedPlayers[removedPlayer] = nil
 	clearPlayerESP(removedPlayer)
-	rebuildTpPlayerCandidates(true)
 end)
 
 RunService.RenderStepped:Connect(function()
 	local camera = workspace.CurrentCamera
 	if not camera then
 		return
-	end
-
-	local myChar = player.Character
-	local myHum = myChar and myChar:FindFirstChildOfClass("Humanoid")
-	local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
-	if speedEnabled and myHum then
-		applyWalkSpeed(myChar, myHum, myRoot)
 	end
 
 	local center = Vector2.new(camera.ViewportSize.X / 2, camera.ViewportSize.Y / 2)
@@ -1449,6 +1148,17 @@ RunService.RenderStepped:Connect(function()
 			fovCircle.Visible = showFov
 			fovCircle.Color = currentLockedPlayer and Color3.fromRGB(255, 65, 65) or Color3.fromRGB(0, 255, 170)
 		end)
+	end
+
+	if tpKillActive and not tpKillAllRunning then
+		local now = os.clock()
+		if (now - lastTpTime) >= tpKillDelay then
+			lastTpTime = now
+			local targetPlayer, aimPos = findNearestEnemyForTP()
+			if targetPlayer and aimPos then
+				teleportBehindAndFire(targetPlayer, aimPos)
+			end
+		end
 	end
 
 	local aimPos = (aimLock or autoFireInFOV or noRecoilEnabled) and resolveTargetPoint() or nil
@@ -1466,31 +1176,29 @@ RunService.RenderStepped:Connect(function()
 		if smoothness <= 0 then
 			camera.CFrame = targetCFrame
 		else
-			local alpha = math.clamp(1 - smoothness, 0.45, 0.96)
+			local alpha = math.clamp(1 - smoothness, 0.2, 0.75)
 			camera.CFrame = camera.CFrame:Lerp(targetCFrame, alpha)
 		end
 	elseif noRecoilEnabled and aimPos and onScreen and targetScreenPos and targetScreenPos.Z > 0 then
 		local sinceShot = os.clock() - lastShotClock
 		if sinceShot <= 0.25 or isHoldingMouse then
 			local targetCFrame = CFrame.lookAt(camera.CFrame.Position, aimPos)
-			local recoilAlpha = math.clamp(noRecoilStrength * 0.85, 0.15, 0.95)
+			local recoilAlpha = math.clamp(noRecoilStrength * 0.65, 0.05, 0.85)
 			camera.CFrame = camera.CFrame:Lerp(targetCFrame, recoilAlpha)
 		end
 	end
 
-	local now = os.clock()
-	local inBurstPause = burstTapEnabled and (now < burstPauseUntil)
-
 	local shouldFire = false
-	if autoFireInFOV and not inBurstPause and aimPos and onScreen and targetScreenPos and targetScreenPos.Z > 0 then
+	if autoFireInFOV and aimPos and onScreen and targetScreenPos and targetScreenPos.Z > 0 then
 		local aimError = (Vector2.new(targetScreenPos.X, targetScreenPos.Y) - center).Magnitude
-		if aimLock or aimError <= aimTolerance then
+		if aimError <= aimTolerance then
 			shouldFire = true
 		end
 	end
 
 	if shouldFire and fireRate > 0 then
 		local interval = 1 / fireRate
+		local now = os.clock()
 		if (now - lastShotTime) >= interval then
 			lastShotTime = now
 			task.spawn(triggerShotNow)
@@ -1581,8 +1289,8 @@ RunService.Heartbeat:Connect(function()
 		end)
 	end
 
-	if speedEnabled then
-		applyWalkSpeed(character, humanoid, root)
+	if speedEnabled and humanoid.WalkSpeed ~= walkSpeedValue then
+		humanoid.WalkSpeed = walkSpeedValue
 	end
 
 	if noclip then
@@ -1622,3 +1330,4 @@ RunService.Heartbeat:Connect(function()
 		humanoid.PlatformStand = false
 	end
 end)
+อีกบอกได้เลยครับ
