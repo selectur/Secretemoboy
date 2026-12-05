@@ -19,9 +19,9 @@ local mouse = player:GetMouse()
 local aimLock = false
 local wallCheck = true
 local teamCheck = true
-local smoothness = 0.05
+local smoothness = 0.15
 local mouseAssist = true
-local aimTolerance = 18
+local aimTolerance = 32
 
 local autoFireInFOV = true
 local fireRate = 20
@@ -264,7 +264,7 @@ end
 
 local function resolveTargetHead()
 	if currentLockedPlayer then
-		local stickyHead = isValidTargetPlayer(currentLockedPlayer, fovSize * 1.2, false)
+		local stickyHead = isValidTargetPlayer(currentLockedPlayer, fovSize * 1.35, false)
 		if stickyHead then
 			return stickyHead
 		else
@@ -328,11 +328,12 @@ local function guideMouseToHead(targetHead, screenPos)
 		local camera = workspace.CurrentCamera
 		if camera then
 			local center = Vector2.new(camera.ViewportSize.X / 2, camera.ViewportSize.Y / 2)
-			local deltaX = (screenPos.X - center.X) * 0.85
-			local deltaY = (screenPos.Y - center.Y) * 0.85
-			if math.abs(deltaX) > 0.25 or math.abs(deltaY) > 0.25 then
+			local dx = screenPos.X - center.X
+			local dy = screenPos.Y - center.Y
+			if math.hypot(dx, dy) > 3 then
+				local step = math.clamp(1 - smoothness, 0.15, 0.55)
 				pcall(function()
-					mousemoverel(deltaX, deltaY)
+					mousemoverel(dx * step, dy * step)
 				end)
 			end
 		end
@@ -356,7 +357,7 @@ local function fireOnce()
 	if type(mouse1press) == "function" and type(mouse1release) == "function" then
 		pcall(function()
 			mouse1press()
-			task.wait(0.008)
+			task.wait(0.01)
 			mouse1release()
 		end)
 	elseif type(mouse1click) == "function" then
@@ -398,7 +399,7 @@ local function teleportBehindAndFire(targetPlayer, targetHead)
 	currentLockedPlayer = targetPlayer
 
 	task.spawn(function()
-		local stepDelay = math.clamp(1 / math.max(fireRate, 1), 0.02, 0.15)
+		local stepDelay = math.clamp(1 / math.max(fireRate, 1), 0.025, 0.15)
 		for _ = 1, tpBurstShots do
 			if not enemyHum or enemyHum.Health <= 0 then
 				break
@@ -422,7 +423,7 @@ local function triggerTpKillAllOnce()
 	task.spawn(function()
 		local myRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
 		local returnCFrame = myRoot and myRoot.CFrame or nil
-		local stepDelay = math.clamp(1 / math.max(fireRate, 1), 0.02, 0.14)
+		local stepDelay = math.clamp(1 / math.max(fireRate, 1), 0.025, 0.14)
 
 		-- เก็บรายชื่อเป้าหมายที่ยังมีชีวิต ณ ตอนกดรอบนี้
 		local queue = {}
@@ -870,7 +871,7 @@ end)
 addStepControl(combatPage, "Smoothness (%)", math.floor(smoothness * 100), 5, 0, 80, function(v)
 	smoothness = v / 100
 end)
-addStepControl(combatPage, "Aim Tolerance (px)", aimTolerance, 2, 4, 36, function(v)
+addStepControl(combatPage, "Aim Tolerance (px)", aimTolerance, 2, 4, 60, function(v)
 	aimTolerance = v
 end)
 addStepControl(combatPage, "TP Loop Delay (x0.05s)", math.floor(tpKillDelay * 20), 1, 2, 20, function(v)
@@ -1024,24 +1025,22 @@ RunService.RenderStepped:Connect(function()
 		headScreenPos, onScreen = camera:WorldToViewportPoint(targetHead.Position)
 	end
 
-	if targetHead then
+	if targetHead and onScreen and headScreenPos and headScreenPos.Z > 0 then
 		if aimLock then
 			local targetCFrame = CFrame.lookAt(camera.CFrame.Position, targetHead.Position)
 			if smoothness <= 0 then
 				camera.CFrame = targetCFrame
 			else
-				local alpha = math.clamp(1 - smoothness, 0.2, 1)
+				local alpha = math.clamp(1 - smoothness, 0.25, 0.85)
 				camera.CFrame = camera.CFrame:Lerp(targetCFrame, alpha)
 			end
 		end
-		if onScreen and headScreenPos and headScreenPos.Z > 0 then
-			guideMouseToHead(targetHead, headScreenPos)
-		end
+		guideMouseToHead(targetHead, headScreenPos)
 	end
 
 	if autoFireInFOV and targetHead and fireRate > 0 and onScreen and headScreenPos and headScreenPos.Z > 0 then
 		local aimError = (Vector2.new(headScreenPos.X, headScreenPos.Y) - center).Magnitude
-		if aimError <= aimTolerance then
+		if aimLock or aimError <= aimTolerance then
 			local interval = 1 / fireRate
 			local now = os.clock()
 			if (now - lastShotTime) >= interval then
