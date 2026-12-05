@@ -15,20 +15,20 @@ local CoreGui = game:GetService("CoreGui")
 local player = Players.LocalPlayer
 local mouse = player:GetMouse()
 
--- สถานะฟีเจอร์
-local aimLock = false
+-- สถานะฟีเจอร์ (ปรับให้พร้อมสู้ทันทีเมื่อรัน)
+local aimLock = true
 local aimTargetMode = "Head" -- "Head", "Neck", "Body"
-local noRecoilEnabled = false
-local noRecoilStrength = 0.85 -- 0.0 - 1.0
+local noRecoilEnabled = true
+local noRecoilStrength = 0.95 -- 0.0 - 1.0
 local wallCheck = true
 local teamCheck = true
-local smoothness = 0.12
+local smoothness = 0.05
 local mouseAssist = false
-local aimTolerance = 28
+local aimTolerance = 48
 
 local autoFireInFOV = true
 local holdFireMode = false
-local fireRate = 14
+local fireRate = 22
 local lastShotTime = 0
 local lastShotClock = 0
 local isFiring = false
@@ -37,14 +37,13 @@ local isHoldingMouse = false
 local keyKTpBehind = true
 local keyLTpLoop = true
 local tpBackDistance = 3.2
-local tpBurstShots = 4
+local tpBurstShots = 5
 local tpKillActive = false
 local tpKillAllRunning = false
-local tpKillDelay = 0.18
-local lastTpTime = 0
+local tpKillDelay = 0.14
 local savedReturnCFrame = nil
 
-local fovSize = 150
+local fovSize = 220
 local showFov = true
 
 local espCharacter = true
@@ -324,7 +323,7 @@ end
 
 local function resolveTargetPoint()
 	if currentLockedPlayer then
-		local stickyPos, stickyPart = isValidTargetPlayer(currentLockedPlayer, fovSize * 1.35, false)
+		local stickyPos, stickyPart = isValidTargetPlayer(currentLockedPlayer, fovSize * 1.4, false)
 		if stickyPos then
 			return stickyPos, stickyPart
 		else
@@ -414,7 +413,7 @@ local function triggerShotNow()
 	elseif type(mouse1press) == "function" and type(mouse1release) == "function" then
 		pcall(function()
 			mouse1press()
-			task.wait(0.02)
+			task.wait(0.015)
 			mouse1release()
 		end)
 	elseif type(mouse1click) == "function" then
@@ -456,7 +455,7 @@ local function teleportBehindAndFire(targetPlayer, aimPos)
 	currentLockedPlayer = targetPlayer
 
 	task.spawn(function()
-		local stepDelay = math.clamp(1 / math.max(fireRate, 1), 0.035, 0.16)
+		local stepDelay = math.clamp(1 / math.max(fireRate, 1), 0.025, 0.14)
 		for _ = 1, tpBurstShots do
 			if not enemyHum or enemyHum.Health <= 0 then
 				break
@@ -474,28 +473,32 @@ local function teleportBehindAndFire(targetPlayer, aimPos)
 	end)
 end
 
--- ฟังก์ชันแยก: ไล่เก็บศัตรูทีละตัวจนหมดในรอบเดียว (ไม่ลูปซ้ำรอบใหม่)
-local function triggerTpKillAllOnce()
+-- ฟังก์ชันหลัก: กดครั้งเดียวแล้วไล่เก็บศัตรูทีละตัวจนครบ 1 รอบ แล้วหยุดและกลับจุดเดิมอัตโนมัติ
+local function triggerTpKillOneCycle()
 	if tpKillAllRunning then
 		return
 	end
 	tpKillAllRunning = true
+	tpKillActive = true
+	if updateTpLoopButtonVisual then
+		updateTpLoopButtonVisual(true)
+	end
 
 	task.spawn(function()
 		local myRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
-		local returnCFrame = myRoot and myRoot.CFrame or nil
-		local stepDelay = math.clamp(1 / math.max(fireRate, 1), 0.035, 0.15)
+		local returnCFrame = savedReturnCFrame or (myRoot and myRoot.CFrame or nil)
+		local stepDelay = math.clamp(1 / math.max(fireRate, 1), 0.025, 0.12)
 
-		-- เก็บรายชื่อเป้าหมายที่ยังมีชีวิต ณ ตอนกดรอบนี้
-		local queue = {}
+		-- เก็บรายชื่อศัตรูที่ยังมีชีวิตอยู่ ณ ตอนกดรอบนี้ (1 รอบ)
+		local roundTargets = {}
 		for _, p in ipairs(Players:GetPlayers()) do
 			local aimPos = isValidTargetPlayer(p, math.huge, true)
 			if aimPos then
-				table.insert(queue, p)
+				table.insert(roundTargets, p)
 			end
 		end
 
-		for _, targetPlayer in ipairs(queue) do
+		for _, targetPlayer in ipairs(roundTargets) do
 			currentLockedPlayer = targetPlayer
 
 			local startWait = os.clock()
@@ -505,7 +508,7 @@ local function triggerTpKillAllOnce()
 				if not aimPos or not enemyHum or enemyHum.Health <= 0 then
 					break
 				end
-				if (os.clock() - startWait) > 1.8 then
+				if (os.clock() - startWait) > 1.6 then
 					break
 				end
 
@@ -516,13 +519,15 @@ local function triggerTpKillAllOnce()
 				task.wait(stepDelay)
 			end
 
-			task.wait(math.max(tpKillDelay, 0.08))
+			task.wait(math.max(tpKillDelay, 0.06))
 		end
 
 		if holdFireMode then
 			setHoldFireState(false)
 		end
 		currentLockedPlayer = nil
+		savedReturnCFrame = nil
+
 		local curRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
 		if returnCFrame and curRoot then
 			pcall(function()
@@ -531,26 +536,37 @@ local function triggerTpKillAllOnce()
 			end)
 		end
 
+		tpKillActive = false
 		tpKillAllRunning = false
+		if updateTpLoopButtonVisual then
+			updateTpLoopButtonVisual(false)
+		end
 	end)
 end
 
 toggleAutoTpLoop = function(state)
-	tpKillActive = state
-	local myRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
-	if tpKillActive and myRoot then
-		savedReturnCFrame = myRoot.CFrame
-	elseif not tpKillActive and savedReturnCFrame and myRoot then
-		pcall(function()
-			myRoot.CFrame = savedReturnCFrame
-		end)
-		savedReturnCFrame = nil
-	end
-	if not tpKillActive and holdFireMode then
-		setHoldFireState(false)
-	end
-	if updateTpLoopButtonVisual then
-		updateTpLoopButtonVisual(tpKillActive)
+	if state then
+		local myRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+		if myRoot and not savedReturnCFrame then
+			savedReturnCFrame = myRoot.CFrame
+		end
+		triggerTpKillOneCycle()
+	else
+		tpKillActive = false
+		if holdFireMode then
+			setHoldFireState(false)
+		end
+		local curRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+		if savedReturnCFrame and curRoot then
+			pcall(function()
+				curRoot.CFrame = savedReturnCFrame
+				curRoot.AssemblyLinearVelocity = Vector3.zero
+			end)
+			savedReturnCFrame = nil
+		end
+		if updateTpLoopButtonVisual then
+			updateTpLoopButtonVisual(false)
+		end
 	end
 end
 
@@ -882,7 +898,7 @@ infoBox.TextColor3 = Color3.fromRGB(215, 225, 235)
 infoBox.Font = Enum.Font.Gotham
 infoBox.TextSize = 12
 infoBox.TextWrapped = true
-infoBox.Text = "SECRET HUB v2.4\n- กด K: วาร์ปหลังศัตรู + ยิงรัว | กด L: สลับ TP Kill Loop\n- แยกปุ่ม Aim Head / Aim Neck / Aim Body + No Recoil\n- WalkSpeed: 1 - 100 | FOV: 1 - 1000"
+infoBox.Text = "SECRET HUB v2.5\n- กด K: วาร์ปหลังศัตรู + ยิงรัว | กด L: กดครั้งเดียวเก็บ 1 รอบแล้วหยุด\n- เลือกจุดล็อคได้: Aim Head / Aim Neck / Aim Body + No Recoil\n- WalkSpeed: 1 - 100 | FOV: 1 - 1000"
 infoBox.Parent = mainPage
 
 local infoCorner = Instance.new("UICorner")
@@ -901,7 +917,7 @@ addToggle(combatPage, "Aimlock", aimLock, function(v)
 end)
 
 local setAimHeadVisual, setAimNeckVisual, setAimBodyVisual
-local _, fHead = addToggle(combatPage, "Aim Head", aimTargetMode == "Head", function(v)
+local _, fHead = addToggle(combatPage, "Aim Head", aimLock and aimTargetMode == "Head", function(v)
 	if v then
 		aimTargetMode = "Head"
 		aimLock = true
@@ -915,7 +931,7 @@ local _, fHead = addToggle(combatPage, "Aim Head", aimTargetMode == "Head", func
 end)
 setAimHeadVisual = fHead
 
-local _, fNeck = addToggle(combatPage, "Aim Neck", aimTargetMode == "Neck", function(v)
+local _, fNeck = addToggle(combatPage, "Aim Neck", aimLock and aimTargetMode == "Neck", function(v)
 	if v then
 		aimTargetMode = "Neck"
 		aimLock = true
@@ -929,7 +945,7 @@ local _, fNeck = addToggle(combatPage, "Aim Neck", aimTargetMode == "Neck", func
 end)
 setAimNeckVisual = fNeck
 
-local _, fBody = addToggle(combatPage, "Aim Body", aimTargetMode == "Body", function(v)
+local _, fBody = addToggle(combatPage, "Aim Body", aimLock and aimTargetMode == "Body", function(v)
 	if v then
 		aimTargetMode = "Body"
 		aimLock = true
@@ -979,7 +995,7 @@ end)
 addToggle(combatPage, "Key [K] TP Behind Enemy", keyKTpBehind, function(v)
 	keyKTpBehind = v
 end)
-addToggle(combatPage, "Key [L] TP Kill Loop", keyLTpLoop, function(v)
+addToggle(combatPage, "Key [L] TP 1 Round", keyLTpLoop, function(v)
 	keyLTpLoop = v
 end)
 addActionButton(combatPage, "TP Behind Enemy Now [K]", Color3.fromRGB(185, 70, 55), function()
@@ -989,9 +1005,9 @@ addActionButton(combatPage, "TP Behind Enemy Now [K]", Color3.fromRGB(185, 70, 5
 	end
 end)
 addActionButton(combatPage, "TP Kill All (Once / No Loop)", Color3.fromRGB(145, 52, 130), function()
-	triggerTpKillAllOnce()
+	triggerTpKillOneCycle()
 end)
-local _, setTpLoopBtnVisual = addToggle(combatPage, "Auto TP Kill Loop [L]", tpKillActive, function(v)
+local _, setTpLoopBtnVisual = addToggle(combatPage, "TP Kill 1 Round [L]", tpKillActive, function(v)
 	toggleAutoTpLoop(v)
 end)
 updateTpLoopButtonVisual = setTpLoopBtnVisual
@@ -1014,10 +1030,10 @@ end)
 addStepControl(combatPage, "Smoothness (%)", math.floor(smoothness * 100), 5, 0, 80, function(v)
 	smoothness = v / 100
 end)
-addStepControl(combatPage, "Aim Tolerance (px)", aimTolerance, 2, 6, 80, function(v)
+addStepControl(combatPage, "Aim Tolerance (px)", aimTolerance, 2, 6, 90, function(v)
 	aimTolerance = v
 end)
-addStepControl(combatPage, "TP Loop Delay (x0.05s)", math.floor(tpKillDelay * 20), 1, 2, 20, function(v)
+addStepControl(combatPage, "TP Step Delay (x0.05s)", math.floor(tpKillDelay * 20), 1, 2, 20, function(v)
 	tpKillDelay = v * 0.05
 end)
 
@@ -1150,17 +1166,6 @@ RunService.RenderStepped:Connect(function()
 		end)
 	end
 
-	if tpKillActive and not tpKillAllRunning then
-		local now = os.clock()
-		if (now - lastTpTime) >= tpKillDelay then
-			lastTpTime = now
-			local targetPlayer, aimPos = findNearestEnemyForTP()
-			if targetPlayer and aimPos then
-				teleportBehindAndFire(targetPlayer, aimPos)
-			end
-		end
-	end
-
 	local aimPos = (aimLock or autoFireInFOV or noRecoilEnabled) and resolveTargetPoint() or nil
 	local targetScreenPos, onScreen
 
@@ -1176,14 +1181,14 @@ RunService.RenderStepped:Connect(function()
 		if smoothness <= 0 then
 			camera.CFrame = targetCFrame
 		else
-			local alpha = math.clamp(1 - smoothness, 0.2, 0.75)
+			local alpha = math.clamp(1 - smoothness, 0.35, 0.92)
 			camera.CFrame = camera.CFrame:Lerp(targetCFrame, alpha)
 		end
 	elseif noRecoilEnabled and aimPos and onScreen and targetScreenPos and targetScreenPos.Z > 0 then
 		local sinceShot = os.clock() - lastShotClock
 		if sinceShot <= 0.25 or isHoldingMouse then
 			local targetCFrame = CFrame.lookAt(camera.CFrame.Position, aimPos)
-			local recoilAlpha = math.clamp(noRecoilStrength * 0.65, 0.05, 0.85)
+			local recoilAlpha = math.clamp(noRecoilStrength * 0.75, 0.1, 0.9)
 			camera.CFrame = camera.CFrame:Lerp(targetCFrame, recoilAlpha)
 		end
 	end
@@ -1191,7 +1196,7 @@ RunService.RenderStepped:Connect(function()
 	local shouldFire = false
 	if autoFireInFOV and aimPos and onScreen and targetScreenPos and targetScreenPos.Z > 0 then
 		local aimError = (Vector2.new(targetScreenPos.X, targetScreenPos.Y) - center).Magnitude
-		if aimError <= aimTolerance then
+		if aimLock or aimError <= aimTolerance then
 			shouldFire = true
 		end
 	end
