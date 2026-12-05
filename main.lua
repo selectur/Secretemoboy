@@ -64,7 +64,7 @@ local espTeamCheck = true
 
 local godModeEnabled = false
 local speedEnabled = false
-local walkSpeedValue = 28
+local walkSpeedValue = 36
 
 local flying = false
 local noclip = false
@@ -73,12 +73,59 @@ local wasFlying = false
 local wasNoclip = false
 
 local currentLockedPlayer = nil
+local skippedPlayers = {}
 
 local toggleAutoTpLoop
 local updateTpLoopButtonVisual
 local refreshAimPartButtons
 local updateSelectedTpPlayerButton
 local cycleSelectedTpPlayer
+
+local function applyWalkSpeed(character, humanoid, root)
+	if not speedEnabled or not humanoid then
+		return
+	end
+
+	pcall(function()
+		humanoid.WalkSpeed = walkSpeedValue
+	end)
+
+	if root and not flying and humanoid.MoveDirection.Magnitude > 0.05 then
+		local moveDir = humanoid.MoveDirection.Unit
+		local currentHorizVel = Vector3.new(root.AssemblyLinearVelocity.X, 0, root.AssemblyLinearVelocity.Z)
+		if currentHorizVel.Magnitude < (walkSpeedValue * 0.85) then
+			pcall(function()
+				root.AssemblyLinearVelocity = Vector3.new(
+					moveDir.X * walkSpeedValue,
+					root.AssemblyLinearVelocity.Y,
+					moveDir.Z * walkSpeedValue
+				)
+			end)
+		end
+	end
+end
+
+local function isPlayerSkipped(targetPlayer)
+	if not targetPlayer then
+		return false
+	end
+	local expTime = skippedPlayers[targetPlayer]
+	if not expTime then
+		return false
+	end
+	if os.clock() >= expTime then
+		skippedPlayers[targetPlayer] = nil
+		return false
+	end
+	return true
+end
+
+local function skipCurrentLockedTarget()
+	if currentLockedPlayer then
+		skippedPlayers[currentLockedPlayer] = os.clock() + 4.0
+		currentLockedPlayer = nil
+	end
+end
 
 local function hopToOtherServer()
 	task.spawn(function()
@@ -309,6 +356,9 @@ end
 
 local function isValidTargetPlayer(targetPlayer, maxRadius, ignoreFovAndWall)
 	if not targetPlayer or targetPlayer == player then
+		return nil, nil, math.huge
+	end
+	if isPlayerSkipped(targetPlayer) then
 		return nil, nil, math.huge
 	end
 	if teamCheck and isSameTeam(targetPlayer) then
@@ -1058,7 +1108,7 @@ infoBox.TextColor3 = Color3.fromRGB(215, 225, 235)
 infoBox.Font = Enum.Font.Gotham
 infoBox.TextSize = 12
 infoBox.TextWrapped = true
-infoBox.Text = "SECRET HUB v2.9\n- ตัด Prediction และ Anti-Sky Recoil ออกแล้ว\n- ยิงทีละ 1-3 เม็ด แล้วปล่อยพัก 0.10s ก่อนยิงชุดถัดไป\n- กด K: วาร์ปหลังศัตรู + ยิงรัว | กด L: เก็บ 1 รอบแล้วกลับที่เดิม"
+infoBox.Text = "SECRET HUB v2.9\n- อัปเดตระบบ Speed / WalkSpeed ให้ดันความเร็วต่อเนื่องแล้ว\n- กด Skip Locked Target ใน Combat หากเจอตัวเหลืองที่ยิงไม่เข้า\n- กด K: วาร์ปหลังศัตรู + ยิงรัว | กด L: เก็บ 1 รอบแล้วกลับที่เดิม"
 infoBox.Parent = mainPage
 
 local infoCorner = Instance.new("UICorner")
@@ -1073,6 +1123,10 @@ addToggle(combatPage, "Aimlock", aimLock, function(v)
 	if refreshAimPartButtons then
 		refreshAimPartButtons()
 	end
+end)
+
+addActionButton(combatPage, "Skip Locked Target (4s)", Color3.fromRGB(165, 115, 35), function()
+	skipCurrentLockedTarget()
 end)
 
 local setAimHeadVisual, setAimNeckVisual, setAimBodyVisual
@@ -1285,16 +1339,24 @@ addToggle(movePage, "God / Anti-Down", godModeEnabled, function(v)
 end)
 addToggle(movePage, "Speed", speedEnabled, function(v)
 	speedEnabled = v
-	local humanoid = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
-	if humanoid and not v then
-		humanoid.WalkSpeed = 16
+	local char = player.Character
+	local humanoid = char and char:FindFirstChildOfClass("Humanoid")
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	if humanoid and v then
+		applyWalkSpeed(char, humanoid, root)
+	elseif humanoid and not v then
+		pcall(function()
+			humanoid.WalkSpeed = 16
+		end)
 	end
 end)
-addStepControl(movePage, "WalkSpeed (1-100)", walkSpeedValue, 2, 1, 100, function(v)
+addStepControl(movePage, "WalkSpeed (1-150)", walkSpeedValue, 4, 1, 150, function(v)
 	walkSpeedValue = v
-	local humanoid = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+	local char = player.Character
+	local humanoid = char and char:FindFirstChildOfClass("Humanoid")
+	local root = char and char:FindFirstChild("HumanoidRootPart")
 	if humanoid and speedEnabled then
-		humanoid.WalkSpeed = walkSpeedValue
+		applyWalkSpeed(char, humanoid, root)
 	end
 end)
 addToggle(movePage, "Fly", flying, function(v)
@@ -1360,6 +1422,7 @@ Players.PlayerRemoving:Connect(function(removedPlayer)
 	if selectedTpPlayer == removedPlayer then
 		selectedTpPlayer = nil
 	end
+	skippedPlayers[removedPlayer] = nil
 	clearPlayerESP(removedPlayer)
 	rebuildTpPlayerCandidates(true)
 end)
@@ -1368,6 +1431,13 @@ RunService.RenderStepped:Connect(function()
 	local camera = workspace.CurrentCamera
 	if not camera then
 		return
+	end
+
+	local myChar = player.Character
+	local myHum = myChar and myChar:FindFirstChildOfClass("Humanoid")
+	local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
+	if speedEnabled and myHum then
+		applyWalkSpeed(myChar, myHum, myRoot)
 	end
 
 	local center = Vector2.new(camera.ViewportSize.X / 2, camera.ViewportSize.Y / 2)
@@ -1511,8 +1581,8 @@ RunService.Heartbeat:Connect(function()
 		end)
 	end
 
-	if speedEnabled and humanoid.WalkSpeed ~= walkSpeedValue then
-		humanoid.WalkSpeed = walkSpeedValue
+	if speedEnabled then
+		applyWalkSpeed(character, humanoid, root)
 	end
 
 	if noclip then
