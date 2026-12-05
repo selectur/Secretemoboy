@@ -17,23 +17,23 @@ local HttpService = game:GetService("HttpService")
 local player = Players.LocalPlayer
 local mouse = player:GetMouse()
 
--- สถานะฟีเจอร์ (ปรับให้พร้อมสู้ทันทีเมื่อรัน + ดักทางเป้าหมายเคลื่อนที่ + กันกระสุนลอยเวลายิงค้าง)
+-- สถานะฟีเจอร์ (ปรับให้พร้อมสู้ทันทีเมื่อรัน + ตอบสนองไว + ดักทาง + กันกระสุนลอย)
 local aimLock = true
 local aimTargetMode = "Head" -- "Head", "Neck", "Body"
 local predictionEnabled = true
 local predictionStrength = 1.0 -- 0.0 - 2.0 (1.0 = 100%)
 local noRecoilEnabled = true
 local noRecoilStrength = 0.95 -- 0.0 - 1.0
-local antiSkyRecoilStrength = 1.0 -- 0.0 - 2.0 (แรงกดจุดเล็งลงกันกระสุนลอยขึ้นเหนือหัวเวลายิงค้าง)
+local antiSkyRecoilStrength = 1.0 -- 0.0 - 2.0
 local wallCheck = true
 local teamCheck = true
-local smoothness = 0.0 -- 0 = ล็อคตรงทันทีไม่หน่วงเวลาเป้าหมายเปลี่ยนทิศซ้าย-ขวา
+local smoothness = 0.0 -- 0 = หันเล็งทันทีไม่หน่วงเวลา
 local mouseAssist = false
-local aimTolerance = 52
+local aimTolerance = 55
 
 local autoFireInFOV = true
 local holdFireMode = false
-local fireRate = 22
+local fireRate = 25
 local lastShotTime = 0
 local lastShotClock = 0
 local sustainedShotCount = 0
@@ -42,19 +42,19 @@ local isHoldingMouse = false
 
 local keyKTpBehind = true
 local keyLTpLoop = true
-local tpBackDistance = 3.2
-local tpBurstShots = 5
+local tpBackDistance = 3.0
+local tpBurstShots = 6
 local tpKillActive = false
 local tpKillAllRunning = false
 local tpKillSelectedRunning = false
-local tpKillDelay = 0.14
+local tpKillDelay = 0.08
 local savedReturnCFrame = nil
 
 local selectedTpPlayer = nil
 local tpPlayerCandidates = {}
 local tpPlayerIndex = 0
 
-local fovSize = 220
+local fovSize = 240
 local showFov = true
 
 local espCharacter = true
@@ -79,7 +79,6 @@ local refreshAimPartButtons
 local updateSelectedTpPlayerButton
 local cycleSelectedTpPlayer
 
--- ย้ายไปเซิร์ฟเวอร์อื่นเมื่อเจอโปรในห้อง (Client เตะผู้เล่นอื่นไม่ได้)
 local function hopToOtherServer()
 	task.spawn(function()
 		local placeId = game.PlaceId
@@ -117,7 +116,6 @@ local function hopToOtherServer()
 	end)
 end
 
--- Drawing FOV Circle (ถ้า Executor รองรับ)
 local fovCircle
 local drawingOk = false
 if type(Drawing) == "table" and type(Drawing.new) == "function" then
@@ -225,7 +223,6 @@ local function resetCharacterCollisions(character, state)
 	end
 end
 
--- คืนค่าตำแหน่งจุดเล็ง (Position) และชิ้นส่วนอ้างอิง (BasePart) ตามโหมด Head / Neck / Body + ดักทาง + กันกระสุนลอยเวลายิงค้าง
 local function getTargetAimPoint(character, mode, applyPrediction)
 	if not character then
 		return nil, nil
@@ -235,69 +232,61 @@ local function getTargetAimPoint(character, mode, applyPrediction)
 	local root = character:FindFirstChild("HumanoidRootPart")
 	local upperTorso = character:FindFirstChild("UpperTorso")
 	local torso = character:FindFirstChild("Torso")
-	local bodyPart = upperTorso or torso or root
-	local refPart = head or bodyPart
+	local bodyPart = root or upperTorso or torso or head
 
-	if not refPart then
+	if not bodyPart then
 		return nil, nil
 	end
 
 	local basePos = nil
-	local targetPart = refPart
+	local targetPart = bodyPart
 
 	if mode == "Neck" then
-		local neckJoint = head and head:FindFirstChild("Neck")
-		if neckJoint and neckJoint:IsA("Motor6D") and neckJoint.Part0 then
-			basePos = neckJoint.Part0.CFrame:PointToWorldSpace(neckJoint.C0.Position)
-			targetPart = neckJoint.Part0
-		elseif head and bodyPart then
-			basePos = head.Position:Lerp(bodyPart.Position, 0.45)
+		if head and head:IsA("BasePart") and bodyPart and bodyPart:IsA("BasePart") then
+			local neckPos = head.Position - Vector3.new(0, head.Size.Y * 0.45, 0)
+			basePos = Vector3.new(bodyPart.Position.X, neckPos.Y, bodyPart.Position.Z)
 			targetPart = head
-		elseif head then
-			basePos = head.Position - Vector3.new(0, head.Size.Y * 0.55, 0)
-			targetPart = head
-		else
-			basePos = bodyPart.Position + Vector3.new(0, (bodyPart.Size.Y * 0.45), 0)
-			targetPart = bodyPart
-		end
-	elseif mode == "Body" then
-		if upperTorso and upperTorso:IsA("BasePart") then
-			basePos, targetPart = upperTorso.Position, upperTorso
-		elseif torso and torso:IsA("BasePart") then
-			basePos, targetPart = torso.Position, torso
-		elseif root and root:IsA("BasePart") then
-			basePos, targetPart = root.Position, root
-		end
-	end
-
-	if not basePos then
-		if head and head:IsA("BasePart") then
+		elseif head and head:IsA("BasePart") then
 			basePos, targetPart = head.Position, head
 		else
 			basePos, targetPart = bodyPart.Position, bodyPart
 		end
+	elseif mode == "Body" then
+		local centerPart = upperTorso or torso or root
+		if centerPart and centerPart:IsA("BasePart") then
+			basePos, targetPart = centerPart.Position, centerPart
+		end
+	else
+		if head and head:IsA("BasePart") then
+			local refX = bodyPart and bodyPart.Position.X or head.Position.X
+			local refZ = bodyPart and bodyPart.Position.Z or head.Position.Z
+			basePos = Vector3.new(refX, head.Position.Y, refZ)
+			targetPart = head
+		end
 	end
 
-	-- คำนวณดักทางเมื่อเป้าหมายเดินซ้าย-ขวาหรือเคลื่อนที่เร็ว
+	if not basePos then
+		basePos, targetPart = bodyPart.Position, bodyPart
+	end
+
 	if applyPrediction and predictionEnabled and predictionStrength > 0 then
 		local velPart = root or targetPart
 		local velocity = velPart and velPart.AssemblyLinearVelocity or Vector3.zero
-		local horizontalVel = Vector3.new(velocity.X, velocity.Y * 0.35, velocity.Z)
+		local horizontalVel = Vector3.new(velocity.X, velocity.Y * 0.25, velocity.Z)
 
 		if horizontalVel.Magnitude > 0.5 then
 			local camera = workspace.CurrentCamera
 			local dist = camera and (basePos - camera.CFrame.Position).Magnitude or 40
-			local leadTime = math.clamp((dist / 360) + 0.045, 0.045, 0.32) * predictionStrength
+			local leadTime = math.clamp((dist / 420) + 0.025, 0.025, 0.18) * predictionStrength
 			basePos = basePos + (horizontalVel * leadTime)
 		end
 	end
 
-	-- กดจุดเล็งลงเล็กน้อยเวลายิงค้างต่อเนื่อง เพื่อกันกระสุนลอยขึ้นเหนือหัว
 	if noRecoilEnabled and antiSkyRecoilStrength > 0 then
 		local sinceShot = os.clock() - lastShotClock
 		if (sinceShot <= 0.22 or isHoldingMouse) and sustainedShotCount > 0 then
 			local stackFactor = math.clamp(sustainedShotCount / 6, 0.2, 1.0)
-			local dropStuds = (0.18 + (stackFactor * 0.42)) * antiSkyRecoilStrength * math.max(noRecoilStrength, 0.35)
+			local dropStuds = (0.14 + (stackFactor * 0.30)) * antiSkyRecoilStrength * math.max(noRecoilStrength, 0.35)
 			basePos = basePos - Vector3.new(0, dropStuds, 0)
 		end
 	end
@@ -563,7 +552,7 @@ local function triggerShotNow()
 	elseif type(mouse1press) == "function" and type(mouse1release) == "function" then
 		pcall(function()
 			mouse1press()
-			task.wait(0.015)
+			task.wait(0.01)
 			mouse1release()
 		end)
 	elseif type(mouse1click) == "function" then
@@ -596,7 +585,6 @@ local function positionBehindAndAim(targetPlayer, aimPos)
 	return true
 end
 
--- TP Kill ผู้เล่นที่เลือกแล้วกลับที่เดิมอัตโนมัติ
 local function triggerTpKillSelectedAndReturn()
 	if tpKillSelectedRunning then
 		return
@@ -613,12 +601,12 @@ local function triggerTpKillSelectedAndReturn()
 	task.spawn(function()
 		local myRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
 		local returnCFrame = myRoot and myRoot.CFrame or nil
-		local stepDelay = math.clamp(1 / math.max(fireRate, 1), 0.025, 0.12)
+		local stepDelay = math.clamp(1 / math.max(fireRate, 1), 0.02, 0.1)
 		local startClock = os.clock()
 		local maxShots = math.max(tpBurstShots * 3, 12)
 
 		for _ = 1, maxShots do
-			if (os.clock() - startClock) > 2.2 then
+			if (os.clock() - startClock) > 2.0 then
 				break
 			end
 			local char = targetPlayer.Character
@@ -664,7 +652,7 @@ local function teleportBehindAndFire(targetPlayer, aimPos)
 	currentLockedPlayer = targetPlayer
 
 	task.spawn(function()
-		local stepDelay = math.clamp(1 / math.max(fireRate, 1), 0.025, 0.14)
+		local stepDelay = math.clamp(1 / math.max(fireRate, 1), 0.02, 0.12)
 		for _ = 1, tpBurstShots do
 			if not enemyHum or enemyHum.Health <= 0 then
 				break
@@ -682,7 +670,6 @@ local function teleportBehindAndFire(targetPlayer, aimPos)
 	end)
 end
 
--- ฟังก์ชันหลัก: กดครั้งเดียวแล้วไล่เก็บศัตรูทีละตัวจนครบ 1 รอบ แล้วหยุดและกลับจุดเดิมอัตโนมัติ
 local function triggerTpKillOneCycle()
 	if tpKillAllRunning then
 		return
@@ -696,9 +683,8 @@ local function triggerTpKillOneCycle()
 	task.spawn(function()
 		local myRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
 		local returnCFrame = savedReturnCFrame or (myRoot and myRoot.CFrame or nil)
-		local stepDelay = math.clamp(1 / math.max(fireRate, 1), 0.025, 0.12)
+		local stepDelay = math.clamp(1 / math.max(fireRate, 1), 0.02, 0.1)
 
-		-- เก็บรายชื่อศัตรูที่ยังมีชีวิตอยู่ ณ ตอนกดรอบนี้ (1 รอบ)
 		local roundTargets = {}
 		for _, p in ipairs(Players:GetPlayers()) do
 			local aimPos = isValidTargetPlayer(p, math.huge, true)
@@ -717,7 +703,7 @@ local function triggerTpKillOneCycle()
 				if not aimPos or not enemyHum or enemyHum.Health <= 0 then
 					break
 				end
-				if (os.clock() - startWait) > 1.6 then
+				if (os.clock() - startWait) > 1.5 then
 					break
 				end
 
@@ -728,7 +714,7 @@ local function triggerTpKillOneCycle()
 				task.wait(stepDelay)
 			end
 
-			task.wait(math.max(tpKillDelay, 0.06))
+			task.wait(math.max(tpKillDelay, 0.04))
 		end
 
 		if holdFireMode then
@@ -779,7 +765,6 @@ toggleAutoTpLoop = function(state)
 	end
 end
 
--- สร้าง ScreenGui หลัก
 local screenGui = Instance.new("ScreenGui")
 screenGui.Name = "SecretHubNativeUI"
 screenGui.ResetOnSpawn = false
@@ -793,7 +778,6 @@ if not parentOk or not screenGui.Parent then
 end
 _G.SECRET_HUB_GUI = screenGui
 
--- ปุ่มเปิด/ปิดหน้าต่างลอย
 local openBtn = Instance.new("TextButton")
 openBtn.Name = "OpenToggleButton"
 openBtn.Size = UDim2.new(0, 110, 0, 34)
@@ -810,7 +794,6 @@ local openCorner = Instance.new("UICorner")
 openCorner.CornerRadius = UDim.new(0, 8)
 openCorner.Parent = openBtn
 
--- กรอบหน้าต่างหลัก
 local mainFrame = Instance.new("Frame")
 mainFrame.Name = "MainFrame"
 mainFrame.Size = UDim2.new(0, 470, 0, 325)
@@ -825,7 +808,6 @@ local mainCorner = Instance.new("UICorner")
 mainCorner.CornerRadius = UDim.new(0, 10)
 mainCorner.Parent = mainFrame
 
--- แถบหัวข้อ
 local topBar = Instance.new("Frame")
 topBar.Size = UDim2.new(1, 0, 0, 38)
 topBar.BackgroundColor3 = Color3.fromRGB(28, 31, 40)
@@ -886,7 +868,6 @@ UIS.InputBegan:Connect(function(input, processed)
 	end
 end)
 
--- แถบแท็บซ้าย
 local tabList = Instance.new("Frame")
 tabList.Size = UDim2.new(0, 115, 1, -46)
 tabList.Position = UDim2.new(0, 8, 0, 42)
@@ -908,7 +889,6 @@ tabPad.PaddingLeft = UDim.new(0, 8)
 tabPad.PaddingRight = UDim.new(0, 8)
 tabPad.Parent = tabList
 
--- พื้นที่เนื้อหาขวา
 local contentHolder = Instance.new("Frame")
 contentHolder.Size = UDim2.new(1, -135, 1, -46)
 contentHolder.Position = UDim2.new(0, 129, 0, 42)
@@ -1087,19 +1067,16 @@ local function addStepControl(parent, labelText, initialVal, stepVal, minVal, ma
 	end)
 end
 
--- สร้างหน้าแต่ละแท็บ
 local mainPage = createPage("Main")
 local combatPage = createPage("Combat")
 local visualPage = createPage("Visual")
 local movePage = createPage("Movement")
 local settingsPage = createPage("Settings")
 
--- เปิดหน้า Main เป็นค่าเริ่มต้น
 mainPage.Visible = true
 tabButtons["Main"].BackgroundColor3 = Color3.fromRGB(0, 175, 120)
 tabButtons["Main"].TextColor3 = Color3.fromRGB(15, 20, 18)
 
--- เนื้อหาแท็บ Main
 local infoBox = Instance.new("TextLabel")
 infoBox.Size = UDim2.new(1, 0, 0, 92)
 infoBox.BackgroundColor3 = Color3.fromRGB(33, 37, 48)
@@ -1107,14 +1084,13 @@ infoBox.TextColor3 = Color3.fromRGB(215, 225, 235)
 infoBox.Font = Enum.Font.Gotham
 infoBox.TextSize = 12
 infoBox.TextWrapped = true
-infoBox.Text = "SECRET HUB v2.9\n- แก้กระสุนลอยขึ้นเหนือหัวเวลายิงค้าง + Prediction ดักทาง\n- กด K: วาร์ปหลังศัตรู + ยิงรัว | กด L: เก็บ 1 รอบแล้วกลับที่เดิม\n- Client เตะคนอื่นไม่ได้ ใช้ Server Hop ในแท็บ Settings เพื่อย้ายห้องแทน"
+infoBox.Text = "SECRET HUB v2.9\n- สั่งฆ่าผู้เล่นอื่นให้ตายทันทีจากฝั่ง Client ไม่ได้ ขึ้นกับกลไกดาเมจของเกม\n- กด K: วาร์ปหลังศัตรู + ยิงรัว | กด L: เก็บ 1 รอบแล้วกลับที่เดิม\n- ใช้ Server Hop ในแท็บ Settings เพื่อย้ายห้องเมื่อเจอโปร"
 infoBox.Parent = mainPage
 
 local infoCorner = Instance.new("UICorner")
 infoCorner.CornerRadius = UDim.new(0, 6)
 infoCorner.Parent = infoBox
 
--- เนื้อหาแท็บ Combat
 addToggle(combatPage, "Aimlock", aimLock, function(v)
 	aimLock = v
 	if not v then
@@ -1279,7 +1255,6 @@ addStepControl(combatPage, "TP Step Delay (x0.05s)", math.floor(tpKillDelay * 20
 	tpKillDelay = v * 0.05
 end)
 
--- เนื้อหาแท็บ Visual
 addToggle(visualPage, "Show FOV", showFov, function(v)
 	showFov = v
 	if drawingOk and fovCircle then
@@ -1306,7 +1281,6 @@ addToggle(visualPage, "ESP Team Check", espTeamCheck, function(v)
 	espTeamCheck = v
 end)
 
--- เนื้อหาแท็บ Movement
 addToggle(movePage, "God / Anti-Down", godModeEnabled, function(v)
 	godModeEnabled = v
 	local humanoid = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
@@ -1363,7 +1337,6 @@ addToggle(movePage, "Noclip", noclip, function(v)
 	wasNoclip = noclip
 end)
 
--- เนื้อหาแท็บ Settings
 addActionButton(settingsPage, "Server Hop (ย้ายห้องหนีโปร)", Color3.fromRGB(45, 125, 155), function()
 	hopToOtherServer()
 end)
