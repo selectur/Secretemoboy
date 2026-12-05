@@ -11,6 +11,8 @@ local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UIS = game:GetService("UserInputService")
 local CoreGui = game:GetService("CoreGui")
+local TeleportService = game:GetService("TeleportService")
+local HttpService = game:GetService("HttpService")
 
 local player = Players.LocalPlayer
 local mouse = player:GetMouse()
@@ -24,14 +26,13 @@ local wallCheck = true
 local teamCheck = true
 local smoothness = 0.12
 local mouseAssist = false
-local aimTolerance = 28
+local aimTolerance = 32
 
 local autoFireInFOV = true
 local holdFireMode = false
 local fireRate = 14
 local lastShotTime = 0
 local lastShotClock = 0
-local isFiring = false
 local isHoldingMouse = false
 
 local keyKTpBehind = true
@@ -60,6 +61,11 @@ local noclip = false
 local flySpeed = 50
 local wasFlying = false
 local wasNoclip = false
+
+local autoKickOnRedWarn = true
+local autoServerHopOnWarn = true
+local serverHopping = false
+local lastHopAttempt = 0
 
 local currentLockedPlayer = nil
 
@@ -172,6 +178,170 @@ local function resetCharacterCollisions(character, state)
 		if part:IsA("BasePart") then
 			part.CanCollide = state
 		end
+	end
+end
+
+local function applyWalkSpeed(character)
+	local char = character or player.Character
+	local humanoid = char and char:FindFirstChildOfClass("Humanoid")
+	if not humanoid then
+		return
+	end
+	if speedEnabled and not flying then
+		pcall(function()
+			if humanoid.WalkSpeed ~= walkSpeedValue then
+				humanoid.WalkSpeed = walkSpeedValue
+			end
+		end)
+	elseif not speedEnabled and not flying then
+		pcall(function()
+			if humanoid.WalkSpeed ~= 16 then
+				humanoid.WalkSpeed = 16
+			end
+		end)
+	end
+end
+
+local function hopServerNow()
+	if serverHopping then
+		return
+	end
+	if (os.clock() - lastHopAttempt) < 3 then
+		return
+	end
+	lastHopAttempt = os.clock()
+	serverHopping = true
+
+	task.spawn(function()
+		local placeId = game.PlaceId
+		local currentJobId = game.JobId
+		local targetServerId = nil
+
+		local okFetch, rawBody = pcall(function()
+			local url = string.format(
+				"https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100",
+				placeId
+			)
+			return game:HttpGet(url)
+		end)
+
+		if okFetch and type(rawBody) == "string" then
+			local okDecode, decoded = pcall(function()
+				return HttpService:JSONDecode(rawBody)
+			end)
+			if okDecode and type(decoded) == "table" and type(decoded.data) == "table" then
+				for _, srv in ipairs(decoded.data) do
+					if type(srv) == "table"
+						and type(srv.id) == "string"
+						and srv.id ~= currentJobId
+						and tonumber(srv.playing)
+						and tonumber(srv.maxPlayers)
+						and srv.playing < srv.maxPlayers
+					then
+						targetServerId = srv.id
+						break
+					end
+				end
+			end
+		end
+
+		local hopped = false
+		if targetServerId then
+			hopped = pcall(function()
+				TeleportService:TeleportToPlaceInstance(placeId, targetServerId, player)
+			end)
+		end
+
+		if not hopped then
+			pcall(function()
+				TeleportService:Teleport(placeId, player)
+			end)
+		end
+
+		task.wait(4)
+		serverHopping = false
+	end)
+end
+
+local function triggerAntiBanAction(reasonText)
+	if serverHopping then
+		return
+	end
+	if autoServerHopOnWarn then
+		hopServerNow()
+	end
+	if autoKickOnRedWarn then
+		task.delay(0.15, function()
+			pcall(function()
+				player:Kick("Auto Kick: ตรวจพบคำเตือนสีแดง/แบน (" .. tostring(reasonText) .. ")")
+			end)
+		end)
+	end
+end
+
+local function isRedColor(color3)
+	if not color3 then
+		return false
+	end
+	local r = color3.R * 255
+	local g = color3.G * 255
+	local b = color3.B * 255
+	return (r >= 170) and (g <= 95) and (b <= 95)
+end
+
+local function isBottomLeftAlert(guiObj)
+	if not guiObj or not guiObj:IsA("GuiObject") then
+		return false
+	end
+	local camera = workspace.CurrentCamera
+	local vp = camera and camera.ViewportSize or Vector2.new(1280, 720)
+	local pos = guiObj.AbsolutePosition
+	local size = guiObj.AbsoluteSize
+	if size.X <= 0 or size.Y <= 0 then
+		return false
+	end
+	local inLeft = pos.X <= (vp.X * 0.45)
+	local inBottom = (pos.Y + size.Y) >= (vp.Y * 0.55)
+	return inLeft and inBottom
+end
+
+local function isWarningText(txt)
+	if type(txt) ~= "string" or #txt == 0 then
+		return false
+	end
+	local low = string.lower(txt)
+	local keywords = {
+		"ban", "banned", "warning", "warn", "exploit", "cheat", "kick",
+		"แบน", "เตือน", "ระวัง", "ตรวจพบ", "ผิดกฎ"
+	}
+	for _, kw in ipairs(keywords) do
+		if string.find(low, kw, 1, true) then
+			return true
+		end
+	end
+	return false
+end
+
+local function inspectGuiForRedAlert(obj)
+	if not (autoKickOnRedWarn or autoServerHopOnWarn) or serverHopping then
+		return
+	end
+	if not obj or not obj:IsA("GuiObject") or not obj.Visible then
+		return
+	end
+	if obj:IsDescendantOf(_G.SECRET_HUB_GUI) then
+		return
+	end
+
+	local hasText = obj:IsA("TextLabel") or obj:IsA("TextButton")
+	local txt = hasText and obj.Text or ""
+	local redText = hasText and isRedColor(obj.TextColor3)
+	local redBg = isRedColor(obj.BackgroundColor3) and obj.BackgroundTransparency < 0.85
+
+	if isBottomLeftAlert(obj) and (redText or redBg or isWarningText(txt)) then
+		triggerAntiBanAction(txt ~= "" and txt or "Bottom-Left Red Alert")
+	elseif hasText and redText and isWarningText(txt) then
+		triggerAntiBanAction(txt)
 	end
 end
 
@@ -395,10 +565,6 @@ local function setHoldFireState(active)
 end
 
 local function triggerShotNow()
-	if isFiring then
-		return
-	end
-	isFiring = true
 	lastShotClock = os.clock()
 
 	local character = player.Character
@@ -411,19 +577,20 @@ local function triggerShotNow()
 
 	if holdFireMode then
 		setHoldFireState(true)
-	elseif type(mouse1press) == "function" and type(mouse1release) == "function" then
-		pcall(function()
-			mouse1press()
-			task.wait(0.02)
-			mouse1release()
-		end)
 	elseif type(mouse1click) == "function" then
 		pcall(function()
 			mouse1click()
 		end)
+	elseif type(mouse1press) == "function" and type(mouse1release) == "function" then
+		pcall(function()
+			mouse1press()
+		end)
+		task.delay(0.015, function()
+			pcall(function()
+				mouse1release()
+			end)
+		end)
 	end
-
-	isFiring = false
 end
 
 local function positionBehindAndAim(targetPlayer, aimPos)
@@ -486,7 +653,6 @@ local function triggerTpKillAllOnce()
 		local returnCFrame = myRoot and myRoot.CFrame or nil
 		local stepDelay = math.clamp(1 / math.max(fireRate, 1), 0.035, 0.15)
 
-		-- เก็บรายชื่อเป้าหมายที่ยังมีชีวิต ณ ตอนกดรอบนี้
 		local queue = {}
 		for _, p in ipairs(Players:GetPlayers()) do
 			local aimPos = isValidTargetPlayer(p, math.huge, true)
@@ -882,7 +1048,7 @@ infoBox.TextColor3 = Color3.fromRGB(215, 225, 235)
 infoBox.Font = Enum.Font.Gotham
 infoBox.TextSize = 12
 infoBox.TextWrapped = true
-infoBox.Text = "SECRET HUB v2.4\n- กด K: วาร์ปหลังศัตรู + ยิงรัว | กด L: สลับ TP Kill Loop\n- แยกปุ่ม Aim Head / Aim Neck / Aim Body + No Recoil\n- WalkSpeed: 1 - 100 | FOV: 1 - 1000"
+infoBox.Text = "SECRET HUB v2.4\n- กด K: วาร์ปหลังศัตรู + ยิงรัว | กด L: สลับ TP Kill Loop\n- แยกปุ่ม Aim Head / Aim Neck / Aim Body + No Recoil\n- WalkSpeed: 1 - 100 | Auto Kick & Server Hop"
 infoBox.Parent = mainPage
 
 local infoCorner = Instance.new("UICorner")
@@ -1067,17 +1233,11 @@ addToggle(movePage, "God / Anti-Down", godModeEnabled, function(v)
 end)
 addToggle(movePage, "Speed", speedEnabled, function(v)
 	speedEnabled = v
-	local humanoid = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
-	if humanoid and not v then
-		humanoid.WalkSpeed = 16
-	end
+	applyWalkSpeed(player.Character)
 end)
 addStepControl(movePage, "WalkSpeed (1-100)", walkSpeedValue, 2, 1, 100, function(v)
 	walkSpeedValue = v
-	local humanoid = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
-	if humanoid and speedEnabled then
-		humanoid.WalkSpeed = walkSpeedValue
-	end
+	applyWalkSpeed(player.Character)
 end)
 addToggle(movePage, "Fly", flying, function(v)
 	flying = v
@@ -1091,6 +1251,7 @@ addToggle(movePage, "Fly", flying, function(v)
 		if root then
 			root.AssemblyLinearVelocity = Vector3.zero
 		end
+		applyWalkSpeed(character)
 	end
 	wasFlying = flying
 end)
@@ -1104,8 +1265,21 @@ addToggle(movePage, "Noclip", noclip, function(v)
 	end
 	wasNoclip = noclip
 end)
+addActionButton(movePage, "Server Hop Now", Color3.fromRGB(45, 115, 165), function()
+	hopServerNow()
+end)
 
 -- เนื้อหาแท็บ Settings
+addToggle(settingsPage, "Auto Kick Red Warn", autoKickOnRedWarn, function(v)
+	autoKickOnRedWarn = v
+end)
+addToggle(settingsPage, "Auto Hop on Red Warn", autoServerHopOnWarn, function(v)
+	autoServerHopOnWarn = v
+end)
+addActionButton(settingsPage, "Server Hop Now", Color3.fromRGB(45, 115, 165), function()
+	hopServerNow()
+end)
+
 local resetBtn = Instance.new("TextButton")
 resetBtn.Size = UDim2.new(1, 0, 0, 34)
 resetBtn.BackgroundColor3 = Color3.fromRGB(165, 55, 65)
@@ -1124,6 +1298,48 @@ resetBtn.MouseButton1Click:Connect(function()
 	if player.Character then
 		player.Character:BreakJoints()
 	end
+end)
+
+player.CharacterAdded:Connect(function(newChar)
+	task.wait(0.15)
+	applyWalkSpeed(newChar)
+	if godModeEnabled then
+		local hum = newChar:FindFirstChildOfClass("Humanoid")
+		if hum then
+			pcall(function()
+				hum:SetStateEnabled(Enum.HumanoidStateType.Dead, false)
+			end)
+		end
+	end
+end)
+
+local function hookGuiContainer(container)
+	if not container then
+		return
+	end
+	container.DescendantAdded:Connect(function(desc)
+		if desc:IsA("GuiObject") then
+			task.defer(function()
+				inspectGuiForRedAlert(desc)
+			end)
+			if desc:IsA("TextLabel") or desc:IsA("TextButton") then
+				desc:GetPropertyChangedSignal("Text"):Connect(function()
+					inspectGuiForRedAlert(desc)
+				end)
+				desc:GetPropertyChangedSignal("TextColor3"):Connect(function()
+					inspectGuiForRedAlert(desc)
+				end)
+			end
+			desc:GetPropertyChangedSignal("Visible"):Connect(function()
+				inspectGuiForRedAlert(desc)
+			end)
+		end
+	end)
+end
+
+hookGuiContainer(player:FindFirstChildOfClass("PlayerGui"))
+pcall(function()
+	hookGuiContainer(CoreGui)
 end)
 
 Players.PlayerRemoving:Connect(function(removedPlayer)
@@ -1201,7 +1417,7 @@ RunService.RenderStepped:Connect(function()
 		local now = os.clock()
 		if (now - lastShotTime) >= interval then
 			lastShotTime = now
-			task.spawn(triggerShotNow)
+			triggerShotNow()
 		end
 	elseif isHoldingMouse then
 		setHoldFireState(false)
@@ -1289,9 +1505,7 @@ RunService.Heartbeat:Connect(function()
 		end)
 	end
 
-	if speedEnabled and humanoid.WalkSpeed ~= walkSpeedValue then
-		humanoid.WalkSpeed = walkSpeedValue
-	end
+	applyWalkSpeed(character)
 
 	if noclip then
 		resetCharacterCollisions(character, false)
