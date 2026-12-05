@@ -17,20 +17,20 @@ local HttpService = game:GetService("HttpService")
 local player = Players.LocalPlayer
 local mouse = player:GetMouse()
 
--- สถานะฟีเจอร์ (คืนค่าอิมและการยิงแบบก่อนปรับ UI ใหม่)
+-- สถานะฟีเจอร์ (ปรับค่าอิมและการยิงให้เหมือนไฟล์ต้นฉบับ)
 local aimLock = true
 local aimTargetMode = "Head" -- "Head", "Neck", "Body"
 local noRecoilEnabled = true
-local noRecoilStrength = 0.85 -- 0.0 - 1.0
+local noRecoilStrength = 0.90 -- 0.0 - 1.0
 local wallCheck = true
 local teamCheck = true
 local smoothness = 0.0 -- 0 = หันเล็งทันทีไม่หน่วงเวลา
 local mouseAssist = false
-local aimTolerance = 36
+local aimTolerance = 120
 
 local autoFireInFOV = true
 local holdFireMode = false
-local fireRate = 16
+local fireRate = 25
 local lastShotTime = 0
 local lastShotClock = 0
 local isHoldingMouse = false
@@ -43,7 +43,7 @@ local tpKillAllRunning = false
 local tpKillDelay = 0.18
 local selectedTpPlayerName = "Nearest"
 
-local fovSize = 160
+local fovSize = 240
 local showFov = true
 
 local espCharacter = true
@@ -493,18 +493,14 @@ local function triggerShotNow()
 
 	if holdFireMode then
 		setHoldFireState(true)
-	elseif type(mouse1click) == "function" then
-		pcall(function()
-			mouse1click()
-		end)
 	elseif type(mouse1press) == "function" and type(mouse1release) == "function" then
 		pcall(function()
 			mouse1press()
+			mouse1release()
 		end)
-		task.delay(0.015, function()
-			pcall(function()
-				mouse1release()
-			end)
+	elseif type(mouse1click) == "function" then
+		pcall(function()
+			mouse1click()
 		end)
 	end
 end
@@ -739,7 +735,7 @@ subTitleLabel.TextXAlignment = Enum.TextXAlignment.Left
 subTitleLabel.TextColor3 = THEME.textMuted
 subTitleLabel.Font = Enum.Font.GothamMedium
 subTitleLabel.TextSize = 11
-subTitleLabel.Text = "v2.8  •  [K] TP Behind  |  [L] Kill Loop 1 รอบ"
+subTitleLabel.Text = "v2.9  •  [K] TP Behind  |  [L] Kill Loop 1 รอบ"
 subTitleLabel.Parent = topBar
 
 local closeBtn = Instance.new("TextButton")
@@ -1025,7 +1021,7 @@ infoBox.Font = Enum.Font.Gotham
 infoBox.TextSize = 12
 infoBox.TextWrapped = true
 infoBox.TextXAlignment = Enum.TextXAlignment.Left
-infoBox.Text = "  • [K] TP หลังผู้เล่นที่เลือก/ใกล้สุด   |   [L] Kill Loop 1 รอบแล้วกลับจุดเดิม\n  • อิมกระชับ + ยิงตาม Fire Rate แบบก่อนปรับ UI ใหม่\n  • Smoothness เริ่มต้น 0  |  WalkSpeed 1 - 100\n  • กด RightShift เพื่อซ่อน/เปิดเมนู"
+infoBox.Text = "  • [K] TP หลังผู้เล่นที่เลือก/ใกล้สุด   |   [L] Kill Loop 1 รอบแล้วกลับจุดเดิม\n  • ค่าอิมและจังหวะยิงตรงกับไฟล์ต้นฉบับ (FOV 240 / Tolerance 120 / FR 25)\n  • Smoothness เริ่มต้น 0  |  WalkSpeed 1 - 100\n  • กด RightShift เพื่อซ่อน/เปิดเมนู"
 infoBox.Parent = mainPage
 
 local infoCorner = Instance.new("UICorner")
@@ -1127,13 +1123,13 @@ end)
 addToggle(combatPage, "Team Check", teamCheck, function(v)
 	teamCheck = v
 end)
-addStepControl(combatPage, "Fire Rate", fireRate, 1, 1, 30, function(v)
+addStepControl(combatPage, "Fire Rate", fireRate, 1, 1, 40, function(v)
 	fireRate = v
 end)
 addStepControl(combatPage, "Smoothness (%)", math.floor(smoothness * 100), 5, 0, 80, function(v)
 	smoothness = v / 100
 end)
-addStepControl(combatPage, "Aim Tolerance (px)", aimTolerance, 2, 10, 120, function(v)
+addStepControl(combatPage, "Aim Tolerance (px)", aimTolerance, 5, 10, 250, function(v)
 	aimTolerance = v
 end)
 
@@ -1450,7 +1446,7 @@ RunService.RenderStepped:Connect(function()
 	local shouldFire = false
 	if autoFireInFOV and aimPos and onScreen and targetScreenPos and targetScreenPos.Z > 0 then
 		local aimError = (Vector2.new(targetScreenPos.X, targetScreenPos.Y) - center).Magnitude
-		if aimError <= aimTolerance then
+		if aimLock or aimError <= aimTolerance then
 			shouldFire = true
 		end
 	end
