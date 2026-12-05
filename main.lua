@@ -1174,4 +1174,3 @@ RunService.Heartbeat:Connect(function()
 		humanoid.PlatformStand = false
 	end
 end)
-```[cite: 5, 6]
