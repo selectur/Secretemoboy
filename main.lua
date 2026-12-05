@@ -62,8 +62,6 @@ local flySpeed = 50
 local wasFlying = false
 local wasNoclip = false
 
-local autoKickOnRedWarn = true
-local autoServerHopOnWarn = true
 local serverHopping = false
 local lastHopAttempt = 0
 
@@ -254,88 +252,6 @@ local function hopServerNow()
 		task.wait(4)
 		serverHopping = false
 	end)
-end
-
-local function triggerAntiBanAction(reasonText)
-	if serverHopping then
-		return
-	end
-	if autoServerHopOnWarn then
-		hopServerNow()
-	end
-	if autoKickOnRedWarn then
-		task.delay(0.15, function()
-			pcall(function()
-				player:Kick("Auto Kick: ตรวจพบคำเตือนสีแดง/แบน (" .. tostring(reasonText) .. ")")
-			end)
-		end)
-	end
-end
-
-local function isRedColor(color3)
-	if not color3 then
-		return false
-	end
-	local r = color3.R * 255
-	local g = color3.G * 255
-	local b = color3.B * 255
-	return (r >= 170) and (g <= 95) and (b <= 95)
-end
-
-local function isBottomLeftAlert(guiObj)
-	if not guiObj or not guiObj:IsA("GuiObject") then
-		return false
-	end
-	local camera = workspace.CurrentCamera
-	local vp = camera and camera.ViewportSize or Vector2.new(1280, 720)
-	local pos = guiObj.AbsolutePosition
-	local size = guiObj.AbsoluteSize
-	if size.X <= 0 or size.Y <= 0 then
-		return false
-	end
-	local inLeft = pos.X <= (vp.X * 0.45)
-	local inBottom = (pos.Y + size.Y) >= (vp.Y * 0.55)
-	return inLeft and inBottom
-end
-
-local function isWarningText(txt)
-	if type(txt) ~= "string" or #txt == 0 then
-		return false
-	end
-	local low = string.lower(txt)
-	local keywords = {
-		"ban", "banned", "warning", "warn", "exploit", "cheat", "kick",
-		"แบน", "เตือน", "ระวัง", "ตรวจพบ", "ผิดกฎ"
-	}
-	for _, kw in ipairs(keywords) do
-		if string.find(low, kw, 1, true) then
-			return true
-		end
-	end
-	return false
-end
-
-local function inspectGuiForRedAlert(obj)
-	if not (autoKickOnRedWarn or autoServerHopOnWarn) or serverHopping then
-		return
-	end
-	if not obj or not obj:IsA("GuiObject") or not obj.Visible then
-		return
-	end
-	if obj:IsDescendantOf(_G.SECRET_HUB_GUI) then
-		return
-	end
-
-	local hasText = obj:IsA("TextLabel") or obj:IsA("TextButton")
-	local txt = hasText and obj.Text or ""
-	local redText = hasText and isRedColor(obj.TextColor3)
-	local redBg = isRedColor(obj.BackgroundColor3) and obj.BackgroundTransparency < 0.85
-
-	if isBottomLeftAlert(obj) and (redText or redBg or isWarningText(txt)) then
-		triggerAntiBanAction(txt ~= "" and txt or "Bottom-Left Red Alert")
-	elseif hasText and redText and isWarningText(txt) then
-		triggerAntiBanAction(txt)
-	end
 end
 
 -- คืนค่าตำแหน่งจุดเล็ง (Position) และชิ้นส่วนอ้างอิง (BasePart) ตามโหมด Head / Neck / Body
@@ -709,6 +625,33 @@ toggleAutoTpLoop = function(state)
 	end
 end
 
+-- สีธีม UI ที่สะอาดตา โทนเข้มสบายตา + Accent เขียวมิ้นต์
+local THEME = {
+	bgMain = Color3.fromRGB(16, 18, 24),
+	bgPanel = Color3.fromRGB(22, 25, 33),
+	bgTop = Color3.fromRGB(20, 23, 31),
+	bgControl = Color3.fromRGB(30, 34, 45),
+	bgControlHover = Color3.fromRGB(38, 43, 57),
+	bgActive = Color3.fromRGB(22, 125, 92),
+	bgDanger = Color3.fromRGB(150, 46, 58),
+	bgAction = Color3.fromRGB(38, 92, 158),
+	accent = Color3.fromRGB(0, 235, 160),
+	accentText = Color3.fromRGB(10, 18, 15),
+	textPrimary = Color3.fromRGB(240, 244, 250),
+	textMuted = Color3.fromRGB(155, 165, 182),
+	border = Color3.fromRGB(42, 47, 62),
+}
+
+local function addStroke(instance, color, thickness, transparency)
+	local stroke = Instance.new("UIStroke")
+	stroke.Color = color or THEME.border
+	stroke.Thickness = thickness or 1
+	stroke.Transparency = transparency or 0.35
+	stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	stroke.Parent = instance
+	return stroke
+end
+
 -- สร้าง ScreenGui หลัก
 local screenGui = Instance.new("ScreenGui")
 screenGui.Name = "SecretHubNativeUI"
@@ -726,10 +669,10 @@ _G.SECRET_HUB_GUI = screenGui
 -- ปุ่มเปิด/ปิดหน้าต่างลอย
 local openBtn = Instance.new("TextButton")
 openBtn.Name = "OpenToggleButton"
-openBtn.Size = UDim2.new(0, 110, 0, 34)
-openBtn.Position = UDim2.new(0, 14, 0, 120)
-openBtn.BackgroundColor3 = Color3.fromRGB(28, 30, 38)
-openBtn.TextColor3 = Color3.fromRGB(0, 255, 170)
+openBtn.Size = UDim2.new(0, 122, 0, 36)
+openBtn.Position = UDim2.new(0, 16, 0, 120)
+openBtn.BackgroundColor3 = THEME.bgTop
+openBtn.TextColor3 = THEME.accent
 openBtn.Font = Enum.Font.GothamBold
 openBtn.TextSize = 13
 openBtn.Text = "SECRET HUB"
@@ -737,60 +680,90 @@ openBtn.BorderSizePixel = 0
 openBtn.Parent = screenGui
 
 local openCorner = Instance.new("UICorner")
-openCorner.CornerRadius = UDim.new(0, 8)
+openCorner.CornerRadius = UDim.new(0, 9)
 openCorner.Parent = openBtn
+addStroke(openBtn, THEME.accent, 1, 0.45)
 
 -- กรอบหน้าต่างหลัก
 local mainFrame = Instance.new("Frame")
 mainFrame.Name = "MainFrame"
-mainFrame.Size = UDim2.new(0, 470, 0, 325)
-mainFrame.Position = UDim2.new(0.5, -235, 0.5, -162)
-mainFrame.BackgroundColor3 = Color3.fromRGB(20, 22, 28)
+mainFrame.Size = UDim2.new(0, 500, 0, 345)
+mainFrame.Position = UDim2.new(0.5, -250, 0.5, -172)
+mainFrame.BackgroundColor3 = THEME.bgMain
 mainFrame.BorderSizePixel = 0
 mainFrame.Active = true
 mainFrame.Draggable = true
 mainFrame.Parent = screenGui
 
 local mainCorner = Instance.new("UICorner")
-mainCorner.CornerRadius = UDim.new(0, 10)
+mainCorner.CornerRadius = UDim.new(0, 12)
 mainCorner.Parent = mainFrame
+addStroke(mainFrame, THEME.border, 1.2, 0.2)
 
 -- แถบหัวข้อ
 local topBar = Instance.new("Frame")
-topBar.Size = UDim2.new(1, 0, 0, 38)
-topBar.BackgroundColor3 = Color3.fromRGB(28, 31, 40)
+topBar.Size = UDim2.new(1, 0, 0, 42)
+topBar.BackgroundColor3 = THEME.bgTop
 topBar.BorderSizePixel = 0
 topBar.Parent = mainFrame
 
 local topCorner = Instance.new("UICorner")
-topCorner.CornerRadius = UDim.new(0, 10)
+topCorner.CornerRadius = UDim.new(0, 12)
 topCorner.Parent = topBar
 
+local topDivider = Instance.new("Frame")
+topDivider.Size = UDim2.new(1, 0, 0, 1)
+topDivider.Position = UDim2.new(0, 0, 1, -1)
+topDivider.BackgroundColor3 = THEME.border
+topDivider.BackgroundTransparency = 0.45
+topDivider.BorderSizePixel = 0
+topDivider.Parent = topBar
+
+local titleDot = Instance.new("Frame")
+titleDot.Size = UDim2.new(0, 8, 0, 8)
+titleDot.Position = UDim2.new(0, 14, 0.5, -4)
+titleDot.BackgroundColor3 = THEME.accent
+titleDot.BorderSizePixel = 0
+titleDot.Parent = topBar
+Instance.new("UICorner", titleDot).CornerRadius = UDim.new(1, 0)
+
 local titleLabel = Instance.new("TextLabel")
-titleLabel.Size = UDim2.new(1, -80, 1, 0)
-titleLabel.Position = UDim2.new(0, 14, 0, 0)
+titleLabel.Size = UDim2.new(0, 140, 1, 0)
+titleLabel.Position = UDim2.new(0, 28, 0, 0)
 titleLabel.BackgroundTransparency = 1
 titleLabel.TextXAlignment = Enum.TextXAlignment.Left
-titleLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+titleLabel.TextColor3 = THEME.textPrimary
 titleLabel.Font = Enum.Font.GothamBold
 titleLabel.TextSize = 15
 titleLabel.Text = "SECRET HUB"
 titleLabel.Parent = topBar
 
+local subTitleLabel = Instance.new("TextLabel")
+subTitleLabel.Size = UDim2.new(1, -210, 1, 0)
+subTitleLabel.Position = UDim2.new(0, 145, 0, 0)
+subTitleLabel.BackgroundTransparency = 1
+subTitleLabel.TextXAlignment = Enum.TextXAlignment.Left
+subTitleLabel.TextColor3 = THEME.textMuted
+subTitleLabel.Font = Enum.Font.GothamMedium
+subTitleLabel.TextSize = 11
+subTitleLabel.Text = "v2.5  •  RightShift ซ่อน/เปิด"
+subTitleLabel.Parent = topBar
+
 local closeBtn = Instance.new("TextButton")
-closeBtn.Size = UDim2.new(0, 32, 0, 26)
+closeBtn.Size = UDim2.new(0, 30, 0, 26)
 closeBtn.Position = UDim2.new(1, -40, 0.5, -13)
-closeBtn.BackgroundColor3 = Color3.fromRGB(180, 50, 60)
-closeBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+closeBtn.BackgroundColor3 = THEME.bgControl
+closeBtn.TextColor3 = THEME.textPrimary
 closeBtn.Font = Enum.Font.GothamBold
 closeBtn.TextSize = 13
-closeBtn.Text = "X"
+closeBtn.Text = "✕"
 closeBtn.BorderSizePixel = 0
 closeBtn.Parent = topBar
 
 local closeCorner = Instance.new("UICorner")
-closeCorner.CornerRadius = UDim.new(0, 6)
+closeCorner.CornerRadius = UDim.new(0, 7)
 closeCorner.Parent = closeBtn
+addStroke(closeBtn, THEME.border, 1, 0.4)
 
 closeBtn.MouseButton1Click:Connect(function()
 	mainFrame.Visible = false
@@ -818,37 +791,39 @@ end)
 
 -- แถบแท็บซ้าย
 local tabList = Instance.new("Frame")
-tabList.Size = UDim2.new(0, 115, 1, -46)
-tabList.Position = UDim2.new(0, 8, 0, 42)
-tabList.BackgroundColor3 = Color3.fromRGB(25, 28, 36)
+tabList.Size = UDim2.new(0, 124, 1, -54)
+tabList.Position = UDim2.new(0, 10, 0, 48)
+tabList.BackgroundColor3 = THEME.bgPanel
 tabList.BorderSizePixel = 0
 tabList.Parent = mainFrame
 
 local tabCorner = Instance.new("UICorner")
-tabCorner.CornerRadius = UDim.new(0, 8)
+tabCorner.CornerRadius = UDim.new(0, 10)
 tabCorner.Parent = tabList
+addStroke(tabList, THEME.border, 1, 0.45)
 
 local tabLayout = Instance.new("UIListLayout")
 tabLayout.Padding = UDim.new(0, 6)
 tabLayout.Parent = tabList
 
 local tabPad = Instance.new("UIPadding")
-tabPad.PaddingTop = UDim.new(0, 8)
+tabPad.PaddingTop = UDim.new(0, 10)
 tabPad.PaddingLeft = UDim.new(0, 8)
 tabPad.PaddingRight = UDim.new(0, 8)
 tabPad.Parent = tabList
 
 -- พื้นที่เนื้อหาขวา
 local contentHolder = Instance.new("Frame")
-contentHolder.Size = UDim2.new(1, -135, 1, -46)
-contentHolder.Position = UDim2.new(0, 129, 0, 42)
-contentHolder.BackgroundColor3 = Color3.fromRGB(25, 28, 36)
+contentHolder.Size = UDim2.new(1, -148, 1, -54)
+contentHolder.Position = UDim2.new(0, 140, 0, 48)
+contentHolder.BackgroundColor3 = THEME.bgPanel
 contentHolder.BorderSizePixel = 0
 contentHolder.Parent = mainFrame
 
 local contentCorner = Instance.new("UICorner")
-contentCorner.CornerRadius = UDim.new(0, 8)
+contentCorner.CornerRadius = UDim.new(0, 10)
 contentCorner.Parent = contentHolder
+addStroke(contentHolder, THEME.border, 1, 0.45)
 
 local pages = {}
 local tabButtons = {}
@@ -859,14 +834,15 @@ local function createPage(name)
 	page.Size = UDim2.new(1, 0, 1, 0)
 	page.BackgroundTransparency = 1
 	page.BorderSizePixel = 0
-	page.ScrollBarThickness = 4
+	page.ScrollBarThickness = 3
+	page.ScrollBarImageColor3 = THEME.accent
 	page.CanvasSize = UDim2.new(0, 0, 0, 0)
 	page.AutomaticCanvasSize = Enum.AutomaticSize.Y
 	page.Visible = false
 	page.Parent = contentHolder
 
 	local layout = Instance.new("UIListLayout")
-	layout.Padding = UDim.new(0, 8)
+	layout.Padding = UDim.new(0, 7)
 	layout.Parent = page
 
 	local pad = Instance.new("UIPadding")
@@ -879,9 +855,9 @@ local function createPage(name)
 	pages[name] = page
 
 	local btn = Instance.new("TextButton")
-	btn.Size = UDim2.new(1, 0, 0, 32)
-	btn.BackgroundColor3 = Color3.fromRGB(35, 39, 50)
-	btn.TextColor3 = Color3.fromRGB(220, 225, 235)
+	btn.Size = UDim2.new(1, 0, 0, 34)
+	btn.BackgroundColor3 = THEME.bgControl
+	btn.TextColor3 = THEME.textMuted
 	btn.Font = Enum.Font.GothamSemibold
 	btn.TextSize = 13
 	btn.Text = name
@@ -889,32 +865,43 @@ local function createPage(name)
 	btn.Parent = tabList
 
 	local btnCorner = Instance.new("UICorner")
-	btnCorner.CornerRadius = UDim.new(0, 6)
+	btnCorner.CornerRadius = UDim.new(0, 7)
 	btnCorner.Parent = btn
 
 	tabButtons[name] = btn
 
 	btn.MouseButton1Click:Connect(function()
 		for pName, pFrame in pairs(pages) do
-			pFrame.Visible = (pName == name)
-			tabButtons[pName].BackgroundColor3 = (pName == name)
-				and Color3.fromRGB(0, 175, 120)
-				or Color3.fromRGB(35, 39, 50)
-			tabButtons[pName].TextColor3 = (pName == name)
-				and Color3.fromRGB(15, 20, 18)
-				or Color3.fromRGB(220, 225, 235)
+			local active = (pName == name)
+			pFrame.Visible = active
+			tabButtons[pName].BackgroundColor3 = active and THEME.accent or THEME.bgControl
+			tabButtons[pName].TextColor3 = active and THEME.accentText or THEME.textMuted
+			tabButtons[pName].Font = active and Enum.Font.GothamBold or Enum.Font.GothamSemibold
 		end
 	end)
 
 	return page
 end
 
+local function addSectionHeader(parent, titleText)
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.new(1, 0, 0, 18)
+	lbl.BackgroundTransparency = 1
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.TextColor3 = THEME.accent
+	lbl.Font = Enum.Font.GothamBold
+	lbl.TextSize = 11
+	lbl.Text = string.upper(titleText)
+	lbl.Parent = parent
+	return lbl
+end
+
 local function addToggle(parent, text, defaultVal, callback)
 	local state = defaultVal
 	local btn = Instance.new("TextButton")
 	btn.Size = UDim2.new(1, 0, 0, 34)
-	btn.BackgroundColor3 = state and Color3.fromRGB(34, 120, 86) or Color3.fromRGB(40, 44, 56)
-	btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+	btn.BackgroundColor3 = state and THEME.bgActive or THEME.bgControl
+	btn.TextColor3 = THEME.textPrimary
 	btn.Font = Enum.Font.GothamSemibold
 	btn.TextSize = 13
 	btn.Text = text .. ": " .. (state and "ON" or "OFF")
@@ -922,13 +909,14 @@ local function addToggle(parent, text, defaultVal, callback)
 	btn.Parent = parent
 
 	local corner = Instance.new("UICorner")
-	corner.CornerRadius = UDim.new(0, 6)
+	corner.CornerRadius = UDim.new(0, 7)
 	corner.Parent = btn
+	addStroke(btn, state and THEME.accent or THEME.border, 1, state and 0.45 or 0.65)
 
 	local function setVisual(newState)
 		state = newState
 		btn.Text = text .. ": " .. (state and "ON" or "OFF")
-		btn.BackgroundColor3 = state and Color3.fromRGB(34, 120, 86) or Color3.fromRGB(40, 44, 56)
+		btn.BackgroundColor3 = state and THEME.bgActive or THEME.bgControl
 	end
 
 	btn.MouseButton1Click:Connect(function()
@@ -941,8 +929,8 @@ end
 local function addActionButton(parent, text, bgColor, callback)
 	local btn = Instance.new("TextButton")
 	btn.Size = UDim2.new(1, 0, 0, 34)
-	btn.BackgroundColor3 = bgColor or Color3.fromRGB(52, 92, 165)
-	btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+	btn.BackgroundColor3 = bgColor or THEME.bgAction
+	btn.TextColor3 = THEME.textPrimary
 	btn.Font = Enum.Font.GothamBold
 	btn.TextSize = 13
 	btn.Text = text
@@ -950,8 +938,9 @@ local function addActionButton(parent, text, bgColor, callback)
 	btn.Parent = parent
 
 	local corner = Instance.new("UICorner")
-	corner.CornerRadius = UDim.new(0, 6)
+	corner.CornerRadius = UDim.new(0, 7)
 	corner.Parent = btn
+	addStroke(btn, THEME.border, 1, 0.55)
 
 	btn.MouseButton1Click:Connect(function()
 		callback(btn)
@@ -963,45 +952,48 @@ local function addStepControl(parent, labelText, initialVal, stepVal, minVal, ma
 	local currentVal = initialVal
 	local row = Instance.new("Frame")
 	row.Size = UDim2.new(1, 0, 0, 34)
-	row.BackgroundColor3 = Color3.fromRGB(40, 44, 56)
+	row.BackgroundColor3 = THEME.bgControl
 	row.BorderSizePixel = 0
 	row.Parent = parent
 
 	local corner = Instance.new("UICorner")
-	corner.CornerRadius = UDim.new(0, 6)
+	corner.CornerRadius = UDim.new(0, 7)
 	corner.Parent = row
+	addStroke(row, THEME.border, 1, 0.65)
 
 	local minusBtn = Instance.new("TextButton")
-	minusBtn.Size = UDim2.new(0, 34, 1, 0)
-	minusBtn.Position = UDim2.new(0, 0, 0, 0)
-	minusBtn.BackgroundColor3 = Color3.fromRGB(55, 60, 75)
-	minusBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+	minusBtn.Size = UDim2.new(0, 34, 1, -6)
+	minusBtn.Position = UDim2.new(0, 3, 0, 3)
+	minusBtn.BackgroundColor3 = THEME.bgControlHover
+	minusBtn.TextColor3 = THEME.textPrimary
 	minusBtn.Font = Enum.Font.GothamBold
 	minusBtn.TextSize = 15
 	minusBtn.Text = "-"
 	minusBtn.BorderSizePixel = 0
 	minusBtn.Parent = row
+	Instance.new("UICorner", minusBtn).CornerRadius = UDim.new(0, 6)
 
 	local infoLabel = Instance.new("TextLabel")
-	infoLabel.Size = UDim2.new(1, -68, 1, 0)
-	infoLabel.Position = UDim2.new(0, 34, 0, 0)
+	infoLabel.Size = UDim2.new(1, -74, 1, 0)
+	infoLabel.Position = UDim2.new(0, 37, 0, 0)
 	infoLabel.BackgroundTransparency = 1
-	infoLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+	infoLabel.TextColor3 = THEME.textPrimary
 	infoLabel.Font = Enum.Font.GothamSemibold
 	infoLabel.TextSize = 13
 	infoLabel.Text = labelText .. ": " .. tostring(currentVal)
 	infoLabel.Parent = row
 
 	local plusBtn = Instance.new("TextButton")
-	plusBtn.Size = UDim2.new(0, 34, 1, 0)
-	plusBtn.Position = UDim2.new(1, -34, 0, 0)
-	plusBtn.BackgroundColor3 = Color3.fromRGB(55, 60, 75)
-	plusBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+	plusBtn.Size = UDim2.new(0, 34, 1, -6)
+	plusBtn.Position = UDim2.new(1, -37, 0, 3)
+	plusBtn.BackgroundColor3 = THEME.bgControlHover
+	plusBtn.TextColor3 = THEME.textPrimary
 	plusBtn.Font = Enum.Font.GothamBold
 	plusBtn.TextSize = 15
 	plusBtn.Text = "+"
 	plusBtn.BorderSizePixel = 0
 	plusBtn.Parent = row
+	Instance.new("UICorner", plusBtn).CornerRadius = UDim.new(0, 6)
 
 	local function updateVal(newVal)
 		currentVal = math.clamp(newVal, minVal, maxVal)
@@ -1026,25 +1018,30 @@ local settingsPage = createPage("Settings")
 
 -- เปิดหน้า Main เป็นค่าเริ่มต้น
 mainPage.Visible = true
-tabButtons["Main"].BackgroundColor3 = Color3.fromRGB(0, 175, 120)
-tabButtons["Main"].TextColor3 = Color3.fromRGB(15, 20, 18)
+tabButtons["Main"].BackgroundColor3 = THEME.accent
+tabButtons["Main"].TextColor3 = THEME.accentText
+tabButtons["Main"].Font = Enum.Font.GothamBold
 
 -- เนื้อหาแท็บ Main
+addSectionHeader(mainPage, "Overview")
 local infoBox = Instance.new("TextLabel")
-infoBox.Size = UDim2.new(1, 0, 0, 92)
-infoBox.BackgroundColor3 = Color3.fromRGB(33, 37, 48)
-infoBox.TextColor3 = Color3.fromRGB(215, 225, 235)
+infoBox.Size = UDim2.new(1, 0, 0, 96)
+infoBox.BackgroundColor3 = THEME.bgControl
+infoBox.TextColor3 = THEME.textPrimary
 infoBox.Font = Enum.Font.Gotham
 infoBox.TextSize = 12
 infoBox.TextWrapped = true
-infoBox.Text = "SECRET HUB v2.4\n- กด K: วาร์ปหลังศัตรู + ยิงรัว | กด L: สลับ TP Kill Loop\n- แยกปุ่ม Aim Head / Aim Neck / Aim Body + No Recoil\n- WalkSpeed: 1 - 100 | Auto Kick & Server Hop"
+infoBox.TextXAlignment = Enum.TextXAlignment.Left
+infoBox.Text = "  • [K] วาร์ปหลังศัตรู + ยิงรัว   |   [L] สลับ TP Kill Loop\n  • แยกจุดเล็ง Aim Head / Aim Neck / Aim Body + No Recoil\n  • Smoothness เริ่มต้น 0  |  WalkSpeed 1 - 100\n  • กด RightShift หรือปุ่มมุมซ้ายบนเพื่อซ่อน/เปิดเมนู"
 infoBox.Parent = mainPage
 
 local infoCorner = Instance.new("UICorner")
-infoCorner.CornerRadius = UDim.new(0, 6)
+infoCorner.CornerRadius = UDim.new(0, 8)
 infoCorner.Parent = infoBox
+addStroke(infoBox, THEME.border, 1, 0.55)
 
 -- เนื้อหาแท็บ Combat
+addSectionHeader(combatPage, "Aim & Firing")
 addToggle(combatPage, "Aimlock", aimLock, function(v)
 	aimLock = v
 	if not v then
@@ -1131,32 +1128,6 @@ addToggle(combatPage, "Hold Fire Mode", holdFireMode, function(v)
 		setHoldFireState(false)
 	end
 end)
-addToggle(combatPage, "Key [K] TP Behind Enemy", keyKTpBehind, function(v)
-	keyKTpBehind = v
-end)
-addToggle(combatPage, "Key [L] TP Kill Loop", keyLTpLoop, function(v)
-	keyLTpLoop = v
-end)
-addActionButton(combatPage, "TP Behind Enemy Now [K]", Color3.fromRGB(185, 70, 55), function()
-	local targetPlayer, aimPos = findNearestEnemyForTP()
-	if targetPlayer and aimPos then
-		teleportBehindAndFire(targetPlayer, aimPos)
-	end
-end)
-addActionButton(combatPage, "TP Kill All (Once / No Loop)", Color3.fromRGB(145, 52, 130), function()
-	triggerTpKillAllOnce()
-end)
-local _, setTpLoopBtnVisual = addToggle(combatPage, "Auto TP Kill Loop [L]", tpKillActive, function(v)
-	toggleAutoTpLoop(v)
-end)
-updateTpLoopButtonVisual = setTpLoopBtnVisual
-
-addStepControl(combatPage, "TP Back Dist (x0.5)", math.floor(tpBackDistance * 2), 1, 4, 16, function(v)
-	tpBackDistance = v * 0.5
-end)
-addStepControl(combatPage, "TP Burst Shots", tpBurstShots, 1, 1, 10, function(v)
-	tpBurstShots = v
-end)
 addToggle(combatPage, "Mouse Assist", mouseAssist, function(v)
 	mouseAssist = v
 end)
@@ -1172,11 +1143,40 @@ end)
 addStepControl(combatPage, "Aim Tolerance (px)", aimTolerance, 5, 10, 250, function(v)
 	aimTolerance = v
 end)
+
+addSectionHeader(combatPage, "Teleport & Kill")
+addToggle(combatPage, "Key [K] TP Behind Enemy", keyKTpBehind, function(v)
+	keyKTpBehind = v
+end)
+addToggle(combatPage, "Key [L] TP Kill Loop", keyLTpLoop, function(v)
+	keyLTpLoop = v
+end)
+addActionButton(combatPage, "TP Behind Enemy Now [K]", THEME.bgAction, function()
+	local targetPlayer, aimPos = findNearestEnemyForTP()
+	if targetPlayer and aimPos then
+		teleportBehindAndFire(targetPlayer, aimPos)
+	end
+end)
+addActionButton(combatPage, "TP Kill All (Once)", THEME.bgAction, function()
+	triggerTpKillAllOnce()
+end)
+local _, setTpLoopBtnVisual = addToggle(combatPage, "Auto TP Kill Loop [L]", tpKillActive, function(v)
+	toggleAutoTpLoop(v)
+end)
+updateTpLoopButtonVisual = setTpLoopBtnVisual
+
+addStepControl(combatPage, "TP Back Dist (x0.5)", math.floor(tpBackDistance * 2), 1, 4, 16, function(v)
+	tpBackDistance = v * 0.5
+end)
+addStepControl(combatPage, "TP Burst Shots", tpBurstShots, 1, 1, 10, function(v)
+	tpBurstShots = v
+end)
 addStepControl(combatPage, "TP Loop Delay (x0.05s)", math.floor(tpKillDelay * 20), 1, 2, 20, function(v)
 	tpKillDelay = v * 0.05
 end)
 
 -- เนื้อหาแท็บ Visual
+addSectionHeader(visualPage, "FOV & ESP")
 addToggle(visualPage, "Show FOV", showFov, function(v)
 	showFov = v
 	if drawingOk and fovCircle then
@@ -1204,6 +1204,7 @@ addToggle(visualPage, "ESP Team Check", espTeamCheck, function(v)
 end)
 
 -- เนื้อหาแท็บ Movement
+addSectionHeader(movePage, "Character Movement")
 addToggle(movePage, "God / Anti-Down", godModeEnabled, function(v)
 	godModeEnabled = v
 	local humanoid = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
@@ -1254,25 +1255,17 @@ addToggle(movePage, "Noclip", noclip, function(v)
 	end
 	wasNoclip = noclip
 end)
-addActionButton(movePage, "Server Hop Now", Color3.fromRGB(45, 115, 165), function()
-	hopServerNow()
-end)
 
 -- เนื้อหาแท็บ Settings
-addToggle(settingsPage, "Auto Kick Red Warn", autoKickOnRedWarn, function(v)
-	autoKickOnRedWarn = v
-end)
-addToggle(settingsPage, "Auto Hop on Red Warn", autoServerHopOnWarn, function(v)
-	autoServerHopOnWarn = v
-end)
-addActionButton(settingsPage, "Server Hop Now", Color3.fromRGB(45, 115, 165), function()
+addSectionHeader(settingsPage, "Server & Character")
+addActionButton(settingsPage, "Server Hop Now", THEME.bgAction, function()
 	hopServerNow()
 end)
 
 local resetBtn = Instance.new("TextButton")
 resetBtn.Size = UDim2.new(1, 0, 0, 34)
-resetBtn.BackgroundColor3 = Color3.fromRGB(165, 55, 65)
-resetBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+resetBtn.BackgroundColor3 = THEME.bgDanger
+resetBtn.TextColor3 = THEME.textPrimary
 resetBtn.Font = Enum.Font.GothamBold
 resetBtn.TextSize = 13
 resetBtn.Text = "Reset Character"
@@ -1280,8 +1273,9 @@ resetBtn.BorderSizePixel = 0
 resetBtn.Parent = settingsPage
 
 local resetCorner = Instance.new("UICorner")
-resetCorner.CornerRadius = UDim.new(0, 6)
+resetCorner.CornerRadius = UDim.new(0, 7)
 resetCorner.Parent = resetBtn
+addStroke(resetBtn, THEME.border, 1, 0.55)
 
 resetBtn.MouseButton1Click:Connect(function()
 	if player.Character then
@@ -1300,35 +1294,6 @@ player.CharacterAdded:Connect(function(newChar)
 			end)
 		end
 	end
-end)
-
-local function hookGuiContainer(container)
-	if not container then
-		return
-	end
-	container.DescendantAdded:Connect(function(desc)
-		if desc:IsA("GuiObject") then
-			task.defer(function()
-				inspectGuiForRedAlert(desc)
-			end)
-			if desc:IsA("TextLabel") or desc:IsA("TextButton") then
-				desc:GetPropertyChangedSignal("Text"):Connect(function()
-					inspectGuiForRedAlert(desc)
-				end)
-				desc:GetPropertyChangedSignal("TextColor3"):Connect(function()
-					inspectGuiForRedAlert(desc)
-				end)
-			end
-			desc:GetPropertyChangedSignal("Visible"):Connect(function()
-				inspectGuiForRedAlert(desc)
-			end)
-		end
-	end)
-end
-
-hookGuiContainer(player:FindFirstChildOfClass("PlayerGui"))
-pcall(function()
-	hookGuiContainer(CoreGui)
 end)
 
 Players.PlayerRemoving:Connect(function(removedPlayer)
@@ -1351,7 +1316,7 @@ RunService.RenderStepped:Connect(function()
 			fovCircle.Position = center
 			fovCircle.Radius = fovSize
 			fovCircle.Visible = showFov
-			fovCircle.Color = currentLockedPlayer and Color3.fromRGB(255, 65, 65) or Color3.fromRGB(0, 255, 170)
+			fovCircle.Color = currentLockedPlayer and Color3.fromRGB(255, 65, 65) or THEME.accent
 		end)
 	end
 
