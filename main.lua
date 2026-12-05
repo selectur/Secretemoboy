@@ -19,13 +19,13 @@ local mouse = player:GetMouse()
 local aimLock = false
 local wallCheck = true
 local teamCheck = true
-local smoothness = 0.08
+local smoothness = 0.12
 local mouseAssist = false
-local aimTolerance = 45
+local aimTolerance = 28
 
 local autoFireInFOV = true
 local holdFireMode = false
-local fireRate = 18
+local fireRate = 14
 local lastShotTime = 0
 local isFiring = false
 local isHoldingMouse = false
@@ -266,7 +266,7 @@ end
 
 local function resolveTargetHead()
 	if currentLockedPlayer then
-		local stickyHead = isValidTargetPlayer(currentLockedPlayer, fovSize * 1.4, false)
+		local stickyHead = isValidTargetPlayer(currentLockedPlayer, fovSize * 1.35, false)
 		if stickyHead then
 			return stickyHead
 		else
@@ -351,7 +351,7 @@ local function triggerShotNow()
 	elseif type(mouse1press) == "function" and type(mouse1release) == "function" then
 		pcall(function()
 			mouse1press()
-			task.wait(0.012)
+			task.wait(0.02)
 			mouse1release()
 		end)
 	elseif type(mouse1click) == "function" then
@@ -393,7 +393,7 @@ local function teleportBehindAndFire(targetPlayer, targetHead)
 	currentLockedPlayer = targetPlayer
 
 	task.spawn(function()
-		local stepDelay = math.clamp(1 / math.max(fireRate, 1), 0.03, 0.15)
+		local stepDelay = math.clamp(1 / math.max(fireRate, 1), 0.035, 0.16)
 		for _ = 1, tpBurstShots do
 			if not enemyHum or enemyHum.Health <= 0 then
 				break
@@ -420,7 +420,7 @@ local function triggerTpKillAllOnce()
 	task.spawn(function()
 		local myRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
 		local returnCFrame = myRoot and myRoot.CFrame or nil
-		local stepDelay = math.clamp(1 / math.max(fireRate, 1), 0.03, 0.14)
+		local stepDelay = math.clamp(1 / math.max(fireRate, 1), 0.035, 0.15)
 
 		-- เก็บรายชื่อเป้าหมายที่ยังมีชีวิต ณ ตอนกดรอบนี้
 		local queue = {}
@@ -883,7 +883,7 @@ end)
 addStepControl(combatPage, "Smoothness (%)", math.floor(smoothness * 100), 5, 0, 80, function(v)
 	smoothness = v / 100
 end)
-addStepControl(combatPage, "Aim Tolerance (px)", aimTolerance, 5, 10, 120, function(v)
+addStepControl(combatPage, "Aim Tolerance (px)", aimTolerance, 2, 6, 80, function(v)
 	aimTolerance = v
 end)
 addStepControl(combatPage, "TP Loop Delay (x0.05s)", math.floor(tpKillDelay * 20), 1, 2, 20, function(v)
@@ -1045,7 +1045,7 @@ RunService.RenderStepped:Connect(function()
 		if smoothness <= 0 then
 			camera.CFrame = targetCFrame
 		else
-			local alpha = math.clamp(1 - smoothness, 0.35, 0.9)
+			local alpha = math.clamp(1 - smoothness, 0.2, 0.75)
 			camera.CFrame = camera.CFrame:Lerp(targetCFrame, alpha)
 		end
 	end
@@ -1053,7 +1053,7 @@ RunService.RenderStepped:Connect(function()
 	local shouldFire = false
 	if autoFireInFOV and targetHead and onScreen and headScreenPos and headScreenPos.Z > 0 then
 		local aimError = (Vector2.new(headScreenPos.X, headScreenPos.Y) - center).Magnitude
-		if aimLock or aimError <= aimTolerance then
+		if aimError <= aimTolerance then
 			shouldFire = true
 		end
 	end
