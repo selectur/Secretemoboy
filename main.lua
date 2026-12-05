@@ -19,9 +19,9 @@ local mouse = player:GetMouse()
 local aimLock = false
 local wallCheck = true
 local teamCheck = true
-local smoothness = 0.22
+local smoothness = 0.08
 local mouseAssist = false
-local aimTolerance = 55
+local aimTolerance = 45
 
 local autoFireInFOV = true
 local holdFireMode = false
@@ -351,7 +351,7 @@ local function triggerShotNow()
 	elseif type(mouse1press) == "function" and type(mouse1release) == "function" then
 		pcall(function()
 			mouse1press()
-			task.wait(0.025)
+			task.wait(0.012)
 			mouse1release()
 		end)
 	elseif type(mouse1click) == "function" then
@@ -1045,7 +1045,7 @@ RunService.RenderStepped:Connect(function()
 		if smoothness <= 0 then
 			camera.CFrame = targetCFrame
 		else
-			local alpha = math.clamp(1 - smoothness, 0.14, 0.55)
+			local alpha = math.clamp(1 - smoothness, 0.35, 0.9)
 			camera.CFrame = camera.CFrame:Lerp(targetCFrame, alpha)
 		end
 	end
