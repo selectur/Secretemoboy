@@ -17,12 +17,14 @@ local HttpService = game:GetService("HttpService")
 local player = Players.LocalPlayer
 local mouse = player:GetMouse()
 
--- สถานะฟีเจอร์ (ปรับค่าอิมและการยิงให้เหมือนไฟล์ต้นฉบับ)
+-- สถานะฟีเจอร์ (อิมและการยิงแบบไฟล์ต้นฉบับ + แก้จังหวะคลิกให้เสถียร)
 local aimLock = true
 local aimTargetMode = "Head" -- "Head", "Neck", "Body"
 local noRecoilEnabled = true
 local noRecoilStrength = 0.90 -- 0.0 - 1.0
 local wallCheck = true
+local penetrationLockEnabled = true -- ล็อคทะลุเฉพาะกำแพงที่ยิงทะลุได้
+local maxPenetrationThickness = 2.5 -- ความหนาสูงสุด (studs) ที่ถือว่าทะลุได้
 local teamCheck = true
 local smoothness = 0.0 -- 0 = หันเล็งทันทีไม่หน่วงเวลา
 local mouseAssist = false
@@ -30,10 +32,18 @@ local aimTolerance = 120
 
 local autoFireInFOV = true
 local holdFireMode = false
-local fireRate = 25
+local fireRate = 18
 local lastShotTime = 0
 local lastShotClock = 0
 local isHoldingMouse = false
+local isClickBusy = false
+
+-- สถานะ Mod Skin
+local skinPresets = { "Default", "Prime Gold", "Forsaken Gold", "Solarstrike", "Crimson Oni" }
+local currentSkinIndex = 1
+local modSkinEnabled = false
+local currentSkinPreset = "Default"
+local skinnedPartsCache = {}
 
 local keyKTpBehind = true
 local keyLTpLoop = true
@@ -67,6 +77,7 @@ local currentLockedPlayer = nil
 
 local refreshAimPartButtons
 local refreshTpTargetLabel
+local applyModSkinToAllWeapons
 
 -- Drawing FOV Circle (ถ้า Executor รองรับ)
 local fovCircle
@@ -190,6 +201,193 @@ local function applyWalkSpeed(character)
 	end
 end
 
+-- ระบบ Mod Skin สำหรับอาวุธในตัวและ ViewModel
+local function getSkinConfig(presetName)
+	if presetName == "Prime Gold" then
+		return {
+			primaryColor = Color3.fromRGB(235, 190, 65),
+			secondaryColor = Color3.fromRGB(92, 58, 158),
+			material = Enum.Material.Metal,
+			outlineColor = Color3.fromRGB(255, 225, 120),
+			fillColor = Color3.fromRGB(215, 165, 45),
+		}
+	elseif presetName == "Forsaken Gold" then
+		return {
+			primaryColor = Color3.fromRGB(245, 215, 125),
+			secondaryColor = Color3.fromRGB(255, 250, 235),
+			material = Enum.Material.SmoothPlastic,
+			outlineColor = Color3.fromRGB(255, 235, 175),
+			fillColor = Color3.fromRGB(230, 190, 95),
+		}
+	elseif presetName == "Solarstrike" then
+		return {
+			primaryColor = Color3.fromRGB(55, 62, 74),
+			secondaryColor = Color3.fromRGB(0, 225, 255),
+			material = Enum.Material.Slate,
+			outlineColor = Color3.fromRGB(0, 230, 255),
+			fillColor = Color3.fromRGB(35, 145, 185),
+		}
+	elseif presetName == "Crimson Oni" then
+		return {
+			primaryColor = Color3.fromRGB(165, 24, 38),
+			secondaryColor = Color3.fromRGB(25, 25, 30),
+			material = Enum.Material.CorrodedMetal,
+			outlineColor = Color3.fromRGB(255, 65, 85),
+			fillColor = Color3.fromRGB(145, 20, 35),
+		}
+	end
+	return nil
+end
+
+local function isWeaponPart(part)
+	if not part or not part:IsA("BasePart") then
+		return false
+	end
+	local n = string.lower(part.Name)
+	if string.find(n, "gun", 1, true)
+		or string.find(n, "weapon", 1, true)
+		or string.find(n, "barrel", 1, true)
+		or string.find(n, "receiver", 1, true)
+		or string.find(n, "stock", 1, true)
+		or string.find(n, "mag", 1, true)
+		or string.find(n, "slide", 1, true)
+		or string.find(n, "scope", 1, true)
+		or string.find(n, "grip", 1, true)
+		or string.find(n, "knife", 1, true)
+		or string.find(n, "blade", 1, true)
+	then
+		return true
+	end
+	if part.Parent and part.Parent:IsA("Tool") then
+		return true
+	end
+	local grandParentName = part.Parent and part.Parent.Parent and string.lower(part.Parent.Parent.Name) or ""
+	if string.find(grandParentName, "viewmodel", 1, true) or string.find(grandParentName, "weapon", 1, true) then
+		return true
+	end
+	return false
+end
+
+local function styleWeaponContainer(container, cfg)
+	if not container or not cfg then
+		return
+	end
+	for _, desc in ipairs(container:GetDescendants()) do
+		if desc:IsA("BasePart") and (container:IsA("Tool") or isWeaponPart(desc)) then
+			if not skinnedPartsCache[desc] then
+				skinnedPartsCache[desc] = {
+					Color = desc.Color,
+					Material = desc.Material,
+					Reflectance = desc.Reflectance,
+				}
+			end
+			pcall(function()
+				local lowerName = string.lower(desc.Name)
+				if string.find(lowerName, "accent", 1, true)
+					or string.find(lowerName, "glow", 1, true)
+					or string.find(lowerName, "neon", 1, true)
+					or string.find(lowerName, "sight", 1, true)
+				then
+					desc.Color = cfg.secondaryColor
+					desc.Material = Enum.Material.Neon
+				else
+					desc.Color = cfg.primaryColor
+					desc.Material = cfg.material
+				end
+				desc.Reflectance = 0.2
+			end)
+		end
+	end
+
+	local hl = container:FindFirstChild("SecretHub_SkinHL")
+	if not hl then
+		local ok, created = pcall(function()
+			local h = Instance.new("Highlight")
+			h.Name = "SecretHub_SkinHL"
+			h.DepthMode = Enum.HighlightDepthMode.LocalOccluded
+			h.FillTransparency = 0.72
+			h.OutlineTransparency = 0.15
+			h.Parent = container
+			return h
+		end)
+		if ok and created then
+			hl = created
+		end
+	end
+	if hl then
+		pcall(function()
+			hl.Adornee = container
+			hl.FillColor = cfg.fillColor
+			hl.OutlineColor = cfg.outlineColor
+			hl.Enabled = true
+		end)
+	end
+end
+
+local function restoreSkinnedParts()
+	for part, orig in pairs(skinnedPartsCache) do
+		if part and part.Parent then
+			pcall(function()
+				part.Color = orig.Color
+				part.Material = orig.Material
+				part.Reflectance = orig.Reflectance
+			end)
+		end
+	end
+	table.clear(skinnedPartsCache)
+
+	for _, rootContainer in ipairs({ player.Character, workspace.CurrentCamera, workspace }) do
+		if rootContainer then
+			for _, obj in ipairs(rootContainer:GetDescendants()) do
+				if obj.Name == "SecretHub_SkinHL" then
+					pcall(function()
+						obj:Destroy()
+					end)
+				end
+			end
+		end
+	end
+end
+
+applyModSkinToAllWeapons = function()
+	if not modSkinEnabled or currentSkinPreset == "Default" then
+		restoreSkinnedParts()
+		return
+	end
+
+	local cfg = getSkinConfig(currentSkinPreset)
+	if not cfg then
+		return
+	end
+
+	if player.Character then
+		for _, child in ipairs(player.Character:GetChildren()) do
+			if child:IsA("Tool") then
+				styleWeaponContainer(child, cfg)
+			end
+		end
+	end
+
+	local backpack = player:FindFirstChildOfClass("Backpack")
+	if backpack then
+		for _, child in ipairs(backpack:GetChildren()) do
+			if child:IsA("Tool") then
+				styleWeaponContainer(child, cfg)
+			end
+		end
+	end
+
+	local camera = workspace.CurrentCamera
+	if camera then
+		for _, child in ipairs(camera:GetChildren()) do
+			local lower = string.lower(child.Name)
+			if child:IsA("Model") and (string.find(lower, "viewmodel", 1, true) or string.find(lower, "arm", 1, true) or string.find(lower, "gun", 1, true)) then
+				styleWeaponContainer(child, cfg)
+			end
+		end
+	end
+end
+
 local function hopServerNow()
 	if serverHopping then
 		return
@@ -300,6 +498,40 @@ local function getTargetAimPoint(character, mode)
 	return bodyPart.Position, bodyPart
 end
 
+-- ตรวจสอบว่าชิ้นส่วนกีดขวางสามารถยิงทะลุได้หรือไม่ (เช่น กระจก / ชิ้นส่วนบาง / ไม่ชน)
+local function isPartPenetrable(part, rayDirection)
+	if not part or not part:IsA("BasePart") then
+		return false
+	end
+
+	local lowerName = string.lower(part.Name)
+	if string.find(lowerName, "solid", 1, true)
+		or string.find(lowerName, "indestructible", 1, true)
+		or string.find(lowerName, "armorwall", 1, true)
+	then
+		return false
+	end
+
+	if not part.CanCollide
+		or part.Transparency >= 0.35
+		or part.Material == Enum.Material.Glass
+		or part.Material == Enum.Material.Neon
+		or part.Material == Enum.Material.ForceField
+	then
+		return true
+	end
+
+	local dirUnit = rayDirection.Magnitude > 0 and rayDirection.Unit or Vector3.zAxis
+	local projectedThickness =
+		math.abs(dirUnit.X) * part.Size.X
+		+ math.abs(dirUnit.Y) * part.Size.Y
+		+ math.abs(dirUnit.Z) * part.Size.Z
+	local minAxis = math.min(part.Size.X, part.Size.Y, part.Size.Z)
+	local effectiveThickness = math.min(projectedThickness, math.max(minAxis, 0.25))
+
+	return effectiveThickness <= maxPenetrationThickness
+end
+
 local function isTargetVisible(targetCharacter, aimPos, refPart)
 	if not wallCheck then
 		return true
@@ -311,7 +543,11 @@ local function isTargetVisible(targetCharacter, aimPos, refPart)
 	end
 
 	local origin = camera.CFrame.Position
-	local direction = aimPos - origin
+	local fullDirection = aimPos - origin
+	local totalDist = fullDirection.Magnitude
+	if totalDist <= 0.01 then
+		return true
+	end
 
 	local rayParams = RaycastParams.new()
 	rayParams.FilterType = Enum.RaycastFilterType.Exclude
@@ -321,23 +557,28 @@ local function isTargetVisible(targetCharacter, aimPos, refPart)
 	if player.Character then
 		table.insert(ignoreList, player.Character)
 	end
-	rayParams.FilterDescendantsInstances = ignoreList
 
-	local result = workspace:Raycast(origin, direction, rayParams)
-	if not result then
-		return true
-	end
-
-	if result.Instance:IsDescendantOf(targetCharacter) or (refPart and result.Instance == refPart) then
-		return true
-	end
-
-	if result.Instance.Transparency >= 0.85 or not result.Instance.CanCollide then
-		table.insert(ignoreList, result.Instance)
+	local maxPenetrationSteps = 4
+	for _ = 1, maxPenetrationSteps do
 		rayParams.FilterDescendantsInstances = ignoreList
-		local secondResult = workspace:Raycast(origin, direction, rayParams)
-		if not secondResult or secondResult.Instance:IsDescendantOf(targetCharacter) then
+		local currentDirection = aimPos - origin
+		local result = workspace:Raycast(origin, currentDirection, rayParams)
+		if not result then
 			return true
+		end
+
+		if result.Instance:IsDescendantOf(targetCharacter) or (refPart and result.Instance == refPart) then
+			return true
+		end
+
+		if penetrationLockEnabled and isPartPenetrable(result.Instance, currentDirection) then
+			table.insert(ignoreList, result.Instance)
+			origin = result.Position + (currentDirection.Unit * 0.05)
+			if (aimPos - origin).Magnitude <= 0.05 then
+				return true
+			end
+		else
+			return false
 		end
 	end
 
@@ -494,10 +735,18 @@ local function triggerShotNow()
 	if holdFireMode then
 		setHoldFireState(true)
 	elseif type(mouse1press) == "function" and type(mouse1release) == "function" then
-		pcall(function()
-			mouse1press()
-			mouse1release()
-		end)
+		if not isClickBusy then
+			isClickBusy = true
+			pcall(function()
+				mouse1press()
+			end)
+			task.delay(0.025, function()
+				pcall(function()
+					mouse1release()
+				end)
+				isClickBusy = false
+			end)
+		end
 	elseif type(mouse1click) == "function" then
 		pcall(function()
 			mouse1click()
@@ -535,7 +784,7 @@ local function teleportBehindAndFire(targetPlayer, aimPos)
 	currentLockedPlayer = targetPlayer
 
 	task.spawn(function()
-		local stepDelay = math.clamp(1 / math.max(fireRate, 1), 0.035, 0.16)
+		local stepDelay = math.clamp(1 / math.max(fireRate, 1), 0.04, 0.16)
 		for _ = 1, tpBurstShots do
 			if not enemyHum or enemyHum.Health <= 0 then
 				break
@@ -563,7 +812,7 @@ local function triggerTpKillAllOnce()
 	task.spawn(function()
 		local myRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
 		local returnCFrame = myRoot and myRoot.CFrame or nil
-		local stepDelay = math.clamp(1 / math.max(fireRate, 1), 0.035, 0.15)
+		local stepDelay = math.clamp(1 / math.max(fireRate, 1), 0.04, 0.15)
 
 		local queue = {}
 		for _, p in ipairs(Players:GetPlayers()) do
@@ -735,7 +984,7 @@ subTitleLabel.TextXAlignment = Enum.TextXAlignment.Left
 subTitleLabel.TextColor3 = THEME.textMuted
 subTitleLabel.Font = Enum.Font.GothamMedium
 subTitleLabel.TextSize = 11
-subTitleLabel.Text = "v2.9  •  [K] TP Behind  |  [L] Kill Loop 1 รอบ"
+subTitleLabel.Text = "v3.3  •  [K] TP Behind  |  [L] Kill Loop 1 รอบ"
 subTitleLabel.Parent = topBar
 
 local closeBtn = Instance.new("TextButton")
@@ -1021,7 +1270,7 @@ infoBox.Font = Enum.Font.Gotham
 infoBox.TextSize = 12
 infoBox.TextWrapped = true
 infoBox.TextXAlignment = Enum.TextXAlignment.Left
-infoBox.Text = "  • [K] TP หลังผู้เล่นที่เลือก/ใกล้สุด   |   [L] Kill Loop 1 รอบแล้วกลับจุดเดิม\n  • ค่าอิมและจังหวะยิงตรงกับไฟล์ต้นฉบับ (FOV 240 / Tolerance 120 / FR 25)\n  • Smoothness เริ่มต้น 0  |  WalkSpeed 1 - 100\n  • กด RightShift เพื่อซ่อน/เปิดเมนู"
+infoBox.Text = "  • [K] TP หลังผู้เล่นที่เลือก/ใกล้สุด   |   [L] Kill Loop 1 รอบแล้วกลับจุดเดิม\n  • ล็อคทะลุเฉพาะกำแพงที่ยิงทะลุได้ + Mod Skin ในแท็บ Combat\n  • Smoothness เริ่มต้น 0  |  WalkSpeed 1 - 100\n  • กด RightShift เพื่อซ่อน/เปิดเมนู"
 infoBox.Parent = mainPage
 
 local infoCorner = Instance.new("UICorner")
@@ -1105,6 +1354,12 @@ end)
 addToggle(combatPage, "Wall Check", wallCheck, function(v)
 	wallCheck = v
 end)
+addToggle(combatPage, "Penetration Lock", penetrationLockEnabled, function(v)
+	penetrationLockEnabled = v
+end)
+addStepControl(combatPage, "Max Penetrate Thickness (x0.5)", math.floor(maxPenetrationThickness * 2), 1, 1, 12, function(v)
+	maxPenetrationThickness = v * 0.5
+end)
 addToggle(combatPage, "Auto Fire", autoFireInFOV, function(v)
 	autoFireInFOV = v
 	if not v then
@@ -1131,6 +1386,20 @@ addStepControl(combatPage, "Smoothness (%)", math.floor(smoothness * 100), 5, 0,
 end)
 addStepControl(combatPage, "Aim Tolerance (px)", aimTolerance, 5, 10, 250, function(v)
 	aimTolerance = v
+end)
+
+addSectionHeader(combatPage, "Mod Skin")
+addToggle(combatPage, "Mod Skin", modSkinEnabled, function(v)
+	modSkinEnabled = v
+	applyModSkinToAllWeapons()
+end)
+addActionButton(combatPage, "Skin Preset: " .. currentSkinPreset, THEME.bgControlHover, function(btn)
+	currentSkinIndex = (currentSkinIndex % #skinPresets) + 1
+	currentSkinPreset = skinPresets[currentSkinIndex]
+	btn.Text = "Skin Preset: " .. currentSkinPreset
+	if modSkinEnabled then
+		applyModSkinToAllWeapons()
+	end
 end)
 
 addSectionHeader(combatPage, "Target Player & Teleport Kill")
@@ -1390,6 +1659,9 @@ player.CharacterAdded:Connect(function(newChar)
 			end)
 		end
 	end
+	if modSkinEnabled then
+		applyModSkinToAllWeapons()
+	end
 end)
 
 Players.PlayerRemoving:Connect(function(removedPlayer)
@@ -1399,10 +1671,17 @@ Players.PlayerRemoving:Connect(function(removedPlayer)
 	clearPlayerESP(removedPlayer)
 end)
 
+local lastSkinRefresh = 0
+
 RunService.RenderStepped:Connect(function()
 	local camera = workspace.CurrentCamera
 	if not camera then
 		return
+	end
+
+	if modSkinEnabled and (os.clock() - lastSkinRefresh) >= 0.6 then
+		lastSkinRefresh = os.clock()
+		applyModSkinToAllWeapons()
 	end
 
 	local center = Vector2.new(camera.ViewportSize.X / 2, camera.ViewportSize.Y / 2)
