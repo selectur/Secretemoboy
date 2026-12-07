@@ -29,7 +29,8 @@ local smoothness = 0.0 -- 0 = หันเล็งทันทีไม่ห�
 local mouseAssist = false
 local aimTolerance = 120
 
-local autoFireInFOV = true
+local autoFireInFOV = false -- ค่าเริ่มต้น OFF
+local autoFireBot = true -- ยิงบอทอัตโนมัติ (ทำงานร่วมกับ Auto Fire)
 local holdFireMode = false
 local fireRate = 18
 local lastShotTime = 0
@@ -48,7 +49,8 @@ local selectedTpPlayerName = "Nearest"
 local fovSize = 240
 local showFov = true
 
-local espCharacter = true
+local espPlayer = true -- ESP คน (สีแดง)
+local espBot = true -- ESP บอท (สีน้ำเงิน)
 local espName = false
 local espTeamCheck = true
 local espMinimap = true
@@ -123,11 +125,18 @@ local highlights = {}
 local nameTags = {}
 local minimapDots = {}
 
+local PLAYER_ESP_COLOR = Color3.fromRGB(255, 50, 50) -- คน = สีแดง
+local BOT_ESP_COLOR = Color3.fromRGB(45, 145, 255) -- บอท = สีน้ำเงิน
+
 local function isSameTeam(targetPlayer)
 	if not player.Team or not targetPlayer.Team then
 		return false
 	end
 	return player.Team == targetPlayer.Team
+end
+
+local function isBotEntity(entity)
+	return typeof(entity) == "Instance" and entity:IsA("Model")
 end
 
 local function clearEntityESP(entityKey)
@@ -219,7 +228,7 @@ local function ensureMinimapDot(entityKey)
 			c.Thickness = 1
 			c.NumSides = 16
 			c.Filled = true
-			c.Color = Color3.fromRGB(255, 45, 45)
+			c.Color = PLAYER_ESP_COLOR
 			c.Transparency = 1
 			c.Visible = false
 			return c
@@ -410,12 +419,12 @@ local function isTargetVisible(targetCharacter, aimPos, refPart)
 	return false
 end
 
--- ตรวจสอบความถูกต้องของเป้าหมาย (รองรับทั้งผู้เล่นจริงและบอท/NPC เมื่อเปิด Bot Lock)
+-- ตรวจสอบความถูกต้องของเป้าหมาย (รองรับทั้งผู้เล่นจริงและบอท/NPC)
 local function isValidTargetCharacter(character, isBot, maxRadius, ignoreFovAndWall)
 	if not character or character == player.Character then
 		return nil, nil, math.huge
 	end
-	if isBot and not botLockEnabled then
+	if isBot and not botLockEnabled and not (autoFireInFOV and autoFireBot) then
 		return nil, nil, math.huge
 	end
 
@@ -517,12 +526,18 @@ local function isEntityStillValid(entity, maxRadius, ignoreFovAndWall)
 end
 
 local function resolveTargetPoint()
+	local allowBots = botLockEnabled or (autoFireInFOV and autoFireBot)
+
 	if currentLockedEntity then
-		local stickyPos, stickyPart = isEntityStillValid(currentLockedEntity, fovSize * 1.35, false)
-		if stickyPos then
-			return stickyPos, stickyPart
-		else
+		if isBotEntity(currentLockedEntity) and not allowBots then
 			currentLockedEntity = nil
+		else
+			local stickyPos, stickyPart = isEntityStillValid(currentLockedEntity, fovSize * 1.35, false)
+			if stickyPos then
+				return stickyPos, stickyPart, currentLockedEntity
+			else
+				currentLockedEntity = nil
+			end
 		end
 	end
 
@@ -541,7 +556,7 @@ local function resolveTargetPoint()
 		end
 	end
 
-	if botLockEnabled then
+	if allowBots then
 		for _, botModel in ipairs(getActiveBotModels()) do
 			local aimPos, refPart, dist = isValidTargetCharacter(botModel, true, shortestDist, false)
 			if aimPos and dist < shortestDist then
@@ -554,7 +569,7 @@ local function resolveTargetPoint()
 	end
 
 	currentLockedEntity = bestEntity
-	return bestPos, bestPart
+	return bestPos, bestPart, bestEntity
 end
 
 local function findSelectedOrNearestEnemyForTP()
@@ -922,7 +937,7 @@ subTitleLabel.TextXAlignment = Enum.TextXAlignment.Left
 subTitleLabel.TextColor3 = THEME.textMuted
 subTitleLabel.Font = Enum.Font.GothamMedium
 subTitleLabel.TextSize = 11
-subTitleLabel.Text = "v3.6  •  [K] TP Behind  |  [L] Kill Loop 1 รอบ"
+subTitleLabel.Text = "v3.7  •  [K] TP Behind  |  [L] Kill Loop 1 รอบ"
 subTitleLabel.Parent = topBar
 
 local closeBtn = Instance.new("TextButton")
@@ -1208,7 +1223,7 @@ infoBox.Font = Enum.Font.Gotham
 infoBox.TextSize = 12
 infoBox.TextWrapped = true
 infoBox.TextXAlignment = Enum.TextXAlignment.Left
-infoBox.Text = "  • [K] TP หลังผู้เล่นที่เลือก/ใกล้สุด   |   [L] Kill Loop 1 รอบแล้วกลับจุดเดิม\n  • มี Bot Lock + Show FOV ON/OFF + จุดแดงมินิแมพ ESP\n  • Smoothness เริ่มต้น 0  |  WalkSpeed 1 - 100\n  • กด RightShift เพื่อซ่อน/เปิดเมนู"
+infoBox.Text = "  • [K] TP หลังผู้เล่นที่เลือก/ใกล้สุด   |   [L] Kill Loop 1 รอบแล้วกลับจุดเดิม\n  • ESP แยกสี: คน = สีแดง / บอท = สีน้ำเงิน + Auto Fire Bot\n  • Auto Fire เริ่มต้น OFF  |  WalkSpeed 1 - 100\n  • กด RightShift เพื่อซ่อน/เปิดเมนู"
 infoBox.Parent = mainPage
 
 local infoCorner = Instance.new("UICorner")
@@ -1319,6 +1334,12 @@ addToggle(combatPage, "Auto Fire", autoFireInFOV, function(v)
 	autoFireInFOV = v
 	if not v then
 		setHoldFireState(false)
+	end
+end)
+addToggle(combatPage, "Auto Fire Bot", autoFireBot, function(v)
+	autoFireBot = v
+	if not v and isBotEntity(currentLockedEntity) and not botLockEnabled then
+		currentLockedEntity = nil
 	end
 end)
 addToggle(combatPage, "Hold Fire Mode", holdFireMode, function(v)
@@ -1503,13 +1524,16 @@ addStepControl(visualPage, "FOV Size (1-1000)", fovSize, 15, 1, 1000, function(v
 	fovSize = v
 	syncShowFovVisuals()
 end)
-addToggle(visualPage, "ESP Character", espCharacter, function(v)
-	espCharacter = v
+addToggle(visualPage, "ESP Player (Red)", espPlayer, function(v)
+	espPlayer = v
+end)
+addToggle(visualPage, "ESP Bot (Blue)", espBot, function(v)
+	espBot = v
 end)
 addToggle(visualPage, "ESP Name", espName, function(v)
 	espName = v
 end)
-addToggle(visualPage, "ESP Minimap Red Dots", espMinimap, function(v)
+addToggle(visualPage, "ESP Minimap Dots", espMinimap, function(v)
 	espMinimap = v
 end)
 addStepControl(visualPage, "Minimap Range", minimapRange, 20, 40, 400, function(v)
@@ -1660,14 +1684,21 @@ RunService.RenderStepped:Connect(function()
 		end)
 	end
 
-	local aimPos = (aimLock or autoFireInFOV or noRecoilEnabled) and resolveTargetPoint() or nil
+	local needTarget = aimLock or autoFireInFOV or noRecoilEnabled
+	local aimPos, _, resolvedEntity
+	if needTarget then
+		aimPos, _, resolvedEntity = resolveTargetPoint()
+	end
+
+	local targetIsBot = isBotEntity(resolvedEntity)
 	local targetScreenPos, onScreen
 
 	if aimPos then
 		targetScreenPos, onScreen = camera:WorldToViewportPoint(aimPos)
 	end
 
-	if aimLock and aimPos and onScreen and targetScreenPos and targetScreenPos.Z > 0 then
+	local canAimThisTarget = aimLock and (not targetIsBot or botLockEnabled)
+	if canAimThisTarget and aimPos and onScreen and targetScreenPos and targetScreenPos.Z > 0 then
 		pcall(function()
 			camera.CameraType = Enum.CameraType.Custom
 		end)
@@ -1689,9 +1720,11 @@ RunService.RenderStepped:Connect(function()
 
 	local shouldFire = false
 	if autoFireInFOV and aimPos and onScreen and targetScreenPos and targetScreenPos.Z > 0 then
-		local aimError = (Vector2.new(targetScreenPos.X, targetScreenPos.Y) - center).Magnitude
-		if aimLock or aimError <= aimTolerance then
-			shouldFire = true
+		if (not targetIsBot) or autoFireBot then
+			local aimError = (Vector2.new(targetScreenPos.X, targetScreenPos.Y) - center).Magnitude
+			if canAimThisTarget or aimError <= aimTolerance then
+				shouldFire = true
+			end
 		end
 	end
 
@@ -1713,7 +1746,7 @@ RunService.RenderStepped:Connect(function()
 	flatLook = flatLook.Unit
 	local flatRight = Vector3.new(-flatLook.Z, 0, flatLook.X).Unit
 
-	-- รวมรายการเป้าหมายที่ต้องอัปเดต ESP (ผู้เล่นจริง + บอทเมื่อเปิด Bot Lock)
+	-- แยก ESP คน (สีแดง) กับ บอท (สีน้ำเงิน)
 	local espEntries = {}
 	for _, targetPlayer in ipairs(Players:GetPlayers()) do
 		if targetPlayer ~= player then
@@ -1723,28 +1756,30 @@ RunService.RenderStepped:Connect(function()
 			local isValidESP = (not sameTeam) and character and humanoid and humanoid.Health > 0
 			table.insert(espEntries, {
 				key = targetPlayer,
+				isBot = false,
 				tagName = targetPlayer.Name,
 				displayName = targetPlayer.DisplayName,
 				character = character,
 				humanoid = humanoid,
 				isValidESP = isValidESP,
+				baseColor = PLAYER_ESP_COLOR,
 			})
 		end
 	end
 
-	if botLockEnabled then
-		for _, botModel in ipairs(getActiveBotModels()) do
-			local humanoid = botModel:FindFirstChildOfClass("Humanoid")
-			local isValidESP = humanoid and humanoid.Health > 0
-			table.insert(espEntries, {
-				key = botModel,
-				tagName = botModel.Name,
-				displayName = "[BOT] " .. botModel.Name,
-				character = botModel,
-				humanoid = humanoid,
-				isValidESP = isValidESP,
-			})
-		end
+	for _, botModel in ipairs(getActiveBotModels()) do
+		local humanoid = botModel:FindFirstChildOfClass("Humanoid")
+		local isValidESP = humanoid and humanoid.Health > 0
+		table.insert(espEntries, {
+			key = botModel,
+			isBot = true,
+			tagName = botModel.Name,
+			displayName = "[BOT] " .. botModel.Name,
+			character = botModel,
+			humanoid = humanoid,
+			isValidESP = isValidESP,
+			baseColor = BOT_ESP_COLOR,
+		})
 	end
 
 	local activeKeys = {}
@@ -1755,16 +1790,17 @@ RunService.RenderStepped:Connect(function()
 		local head = character and character:FindFirstChild("Head")
 		local root = character and (character:FindFirstChild("HumanoidRootPart") or character:FindFirstChild("Torso") or character:FindFirstChild("UpperTorso"))
 		local isValidESP = entry.isValidESP
+		local allowBodyESP = entry.isBot and espBot or ((not entry.isBot) and espPlayer)
 
-		if espCharacter and isValidESP then
+		if allowBodyESP and isValidESP then
 			local hl = ensureHighlight(entry.key, entry.tagName, character)
 			if hl then
 				pcall(function()
 					hl.Enabled = true
 					hl.FillColor = (entry.key == currentLockedEntity)
 						and Color3.fromRGB(255, 210, 0)
-						or Color3.fromRGB(255, 70, 70)
-					hl.OutlineColor = Color3.fromRGB(255, 255, 255)
+						or entry.baseColor
+					hl.OutlineColor = entry.baseColor
 				end)
 			end
 		else
@@ -1777,13 +1813,14 @@ RunService.RenderStepped:Connect(function()
 
 		local tag = ensureNameTag(entry.key)
 		if tag then
-			if espName and isValidESP and (head or root) then
+			if espName and allowBodyESP and isValidESP and (head or root) then
 				local anchorPart = head or root
 				local worldPos = anchorPart.Position + Vector3.new(0, 2.2, 0)
 				local screenPos, tagOnScreen = camera:WorldToViewportPoint(worldPos)
 				if tagOnScreen and screenPos.Z > 0 then
 					pcall(function()
 						tag.Position = Vector2.new(screenPos.X, screenPos.Y)
+						tag.Color = entry.baseColor
 						tag.Text = string.format("%s [%d]", entry.displayName, math.floor(humanoid.Health))
 						tag.Visible = true
 					end)
@@ -1801,7 +1838,7 @@ RunService.RenderStepped:Connect(function()
 
 		local dot = ensureMinimapDot(entry.key)
 		if dot then
-			if showRadarNow and isValidESP and root then
+			if showRadarNow and allowBodyESP and isValidESP and root then
 				local delta = root.Position - myRoot.Position
 				local flatDelta = Vector3.new(delta.X, 0, delta.Z)
 				local forwardDist = flatDelta:Dot(flatLook)
@@ -1817,7 +1854,7 @@ RunService.RenderStepped:Connect(function()
 				pcall(function()
 					dot.Position = dotPos
 					dot.Radius = isLockedEnemy and 5.2 or 4.0
-					dot.Color = isLockedEnemy and Color3.fromRGB(255, 195, 25) or Color3.fromRGB(255, 45, 45)
+					dot.Color = isLockedEnemy and Color3.fromRGB(255, 195, 25) or entry.baseColor
 					dot.Visible = true
 				end)
 			else
